@@ -1,5 +1,11 @@
 # FF14 二次加工台
 
+## 下载 Windows 版
+
+**[直接下载 Windows ZIP（含 EXE 与使用说明）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
+
+整包解压后双击 `FF14二次加工台.exe`。不需要自己编译，但仍需按使用说明配置依赖。GitHub 的 **Code → Download ZIP** 和 Releases 的 **Source code** 都是源码，不含 EXE。
+
 一个独立的 Windows 工具，用于加工 FF14 的 Penumbra MOD（`.pmp`）。可以一次选多项操作，生成新包，不会覆盖输入包，也不会自动安装或修改游戏插件设置。
 
 - **修膝窝**：给脚槽丝袜局部留出余量，默认 1.0 mm。
