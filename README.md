@@ -2,7 +2,7 @@
 
 ## 下载 Windows 版
 
-- **[v0.2.0-beta.1 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.1/FF14-Mod-Workshop-Windows-v0.2.0-beta.1.zip)**：直接选择 NeoS／Rue 工程素体、按鞋槽和脚型匹配自动追加平足、开始按钮置顶。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.1)
+- **[v0.2.0-beta.2 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.2/FF14-Mod-Workshop-Windows-v0.2.0-beta.2.zip)**：直接选择 NeoS／Rue 工程素体、按鞋槽和脚型匹配自动追加平足、开始按钮置顶。默认普通启动，权限受限时可从界面选择「管理员启动」。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.2)
 
 **[v0.1.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
 
@@ -26,7 +26,7 @@
 在仓库目录打开 PowerShell。以下命令适用于安装了 .NET Framework 4.x 编译器的 64 位 Windows：
 
 ```powershell
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:FF14二次加工台.exe Workshop.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /win32manifest:Workshop.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:FF14二次加工台.exe Workshop.cs
 ```
 
 生成的 EXE 须和仓库中的 Python 脚本放在同一目录。运行时使用 Blender 自带的 Python，无需另装 Python 或 AI。

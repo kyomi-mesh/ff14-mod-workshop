@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -20,7 +21,8 @@ internal sealed class Workshop : Form {
  readonly Label status=new Label(), tip=new Label(), sourceLabel=new Label();
  readonly TextBox outputPreview=new TextBox();
  readonly CheckBox advanced=new CheckBox();
- readonly Button run=new Button(), open=new Button(), send=new Button(), openLog=new Button();
+ readonly Button run=new Button(), open=new Button(), send=new Button(), openLog=new Button(), admin=new Button();
+ readonly bool elevated=IsAdministrator();
  readonly TableLayoutPanel main=new TableLayoutPanel();
  readonly List<Control> editable=new List<Control>();
  Control mr,tr,fr,dr,ar,br,rr,bodies;
@@ -32,7 +34,7 @@ internal sealed class Workshop : Form {
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);
   AutoScaleMode=AutoScaleMode.Font;
   main.Dock=DockStyle.Fill;main.Padding=new Padding(16,10,16,8);main.ColumnCount=1;main.RowCount=13;
-  foreach(int h in new[]{63,104,40,40,42,44,40,40,28,-1,36,38,45})main.RowStyles.Add(h<0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
+  foreach(int h in new[]{94,104,40,40,42,44,40,40,28,-1,36,38,45})main.RowStyles.Add(h<0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
   var header=new Panel{Dock=DockStyle.Fill};
   header.Controls.Add(new Label{Text="FF14 二次加工台",Font=new Font(Font.FontFamily,19,FontStyle.Bold),Location=new Point(2,0),AutoSize=true});
   header.Controls.Add(new Label{Text="一次选择，多项加工；不覆盖原包，不改 Simple Heels 设置",Location=new Point(4,36),AutoSize=true});
@@ -41,8 +43,17 @@ internal sealed class Workshop : Form {
   headerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,185));
   headerGrid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
   headerGrid.Controls.Add(header,0,0);
-  Style(run); run.Margin=new Padding(5,8,4,8);
-  headerGrid.Controls.Add(run,1,0);
+  var topActions=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty};
+  topActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+  topActions.RowStyles.Add(new RowStyle(SizeType.Percent,55));
+  topActions.RowStyles.Add(new RowStyle(SizeType.Percent,45));
+  Style(run);Style(admin);
+  run.Margin=new Padding(5,4,4,2);
+  admin.Text=elevated?"已在管理员模式":"管理员启动…";
+  admin.Margin=new Padding(5,2,4,4);
+  admin.Click+=(sender,args)=>RestartAsAdministrator();
+  topActions.Controls.Add(run,0,0);topActions.Controls.Add(admin,0,1);
+  headerGrid.Controls.Add(topActions,1,0);
   main.Controls.Add(headerGrid,0,0);
   main.Controls.Add(FileRow("源 MOD",src,"选择目标包…","Penumbra MOD (*.pmp)|*.pmp",sourceLabel),0,3);
   src.TextChanged+=(s,e)=>{if(File.Exists(src.Text))dst.Text=Path.GetDirectoryName(src.Text);RefreshUI();};
@@ -102,6 +113,26 @@ internal sealed class Workshop : Form {
   FormClosing+=(s,e)=>{if(busy){e.Cancel=true;MessageBox.Show(this,"任务仍在处理，请先等它结束。","运行中");}};
   RefreshUI();
  }
+ static bool IsAdministrator() {
+  using(var id=WindowsIdentity.GetCurrent()) return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+ }
+ void RestartAsAdministrator() {
+  if(busy||elevated)return;
+  try {
+   var start=new ProcessStartInfo(Application.ExecutablePath) {
+    WorkingDirectory=root,UseShellExecute=true,Verb="runas"
+   };
+   using(var child=Process.Start(start)){
+    if(child==null)throw new InvalidOperationException("没有打开管理员窗口。");
+   }
+   Close();
+  } catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223) {
+   status.Text="已取消提权，仍在普通模式。";
+  } catch(Exception e) {
+   MessageBox.Show(this,"没能切到管理员模式："+e.Message,"管理员启动");
+  }
+ }
+
  void Style(Button b){b.Dock=DockStyle.Fill;b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderColor=Color.FromArgb(188,203,207);b.BackColor=Color.White;b.Margin=new Padding(4,2,0,2);}
  Button Btn(string s){var b=new Button{Text=s};Style(b);return b;}
  Control Row(string label,Control entry,Control button,Label custom=null,int labelWidth=184) {
@@ -142,6 +173,7 @@ internal sealed class Workshop : Form {
   int h=0;for(int i=0;i<rows.Length;i++){rows[i].Visible=vis[i];if(vis[i])h+=37;}
   detail.AutoScrollMinSize=new Size(0,h);detail.Height=Math.Min(h,153);detail.Visible=h>0;
   foreach(var c in editable)c.Enabled=!busy;
+  admin.Enabled=!busy&&!elevated;
   run.Enabled=!busy&&File.Exists(src.Text)&&Directory.Exists(dst.Text)&&steps.CheckedItems.Count>0&&matching;
   open.Enabled=!busy&&output!=null&&Directory.Exists(output);
   send.Enabled=input.Enabled=busy&&query;
