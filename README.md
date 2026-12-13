@@ -1,0 +1,28 @@
+# FF14 二次加工台
+
+一个独立的 Windows 工具，用于加工 FF14 的 Penumbra MOD（`.pmp`）。可以一次选多项操作，生成新包，不会覆盖输入包，也不会自动安装或修改游戏插件设置。
+
+- **修膝窝**：给脚槽丝袜局部留出余量，默认 1.0 mm。
+- **追加平足**：需要与输入 MOD 匹配的已验证转换数据，不是任意高跟包都能自动处理。
+- **平足丝袜配高跟鞋**：将 A 包的平足袜适配到 B 包的高跟鞋，再生成保留 B 原选项的新包。两边必须使用同一工程素体，且袜子须在脚槽单独建模。NeoS 已验证；Rue 未实测，不可混用参照。
+- **用原贴图＋母模重做**：生成 Blender 预览和贴图，不直接输出整袜 PMP。
+
+## 使用
+
+需准备 Windows、Blender、已配置游戏目录的 FF14 TexTools（ConsoleTools.exe）。部分功能另需 XIV Instant Edit、匹配的脚型参照或自备母模。详见[使用说明](先看我_使用说明.txt)。
+
+仓库只放工具源码和文档。不包含游戏或 MOD、模型、贴图、工程素体、母模、脚型或校准数据，也不包含第三方程序。请自行准备有权使用的资源。本项目不是 Square Enix、Penumbra、TexTools 或 XIV Instant Edit 官方产品。
+
+## 从源码编译 Windows 界面
+
+在仓库目录打开 PowerShell。以下命令适用于安装了 .NET Framework 4.x 编译器的 64 位 Windows：
+
+```powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:FF14二次加工台.exe Workshop.cs
+```
+
+生成的 EXE 须和仓库中的 Python 脚本放在同一目录。运行时使用 Blender 自带的 Python，无需另装 Python 或 AI。
+
+## 许可证
+
+本仓库源码以 [GPL-3.0](LICENSE) 发布。第三方工具及用户自行提供的资源不在本仓库许可证范围内。

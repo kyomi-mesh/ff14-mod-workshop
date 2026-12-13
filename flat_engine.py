@@ -1,0 +1,444 @@
+"""Append calibrated flat-foot alternatives for structurally recognized PMP inputs.
+
+Usage: python flat_engine.py SOURCE.pmp OUTPUT.pmp
+Optional: --profile CALIBRATION.json for an explicitly verified alternative profile.
+"""
+import argparse
+import copy
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import uuid
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+GAME = "chara/equipment/e0244/model/c0201e0244_sho.mdl"
+ROOT = Path(__file__).resolve().parent
+YOI_WORK = Path(os.environ.get("FF14_FLAT_CALIBRATION", str(ROOT / "calibration")))
+YOI = {
+    "label": "Yoi / e0244 / NeoM + URS",
+    "group": "\u4f53\u578b",
+    "pipeline": "yoi_live",
+    "variants": [
+        {
+            "option": "neom belly",
+            "calibration": "neo",
+            "game": GAME,
+            "fallback_group": "New Group",
+            "fallback_option": "New Option",
+            "source_sha256": "f8402db444f8dc02c82b50a94259aea657f4609887bb1cbf0b39e66c1ffe947e",
+            "flat_mdl": str(YOI_WORK / "neo_flat.mdl"),
+            "flat_sha256": "c07fa0b9e782fdb79836100d3204cde701e75a508ffff3e42a265bdb92270363",
+        },
+        {
+            "option": "urs",
+            "calibration": "urs",
+            "game": GAME,
+            "source_sha256": "3cc0b039d7e1b8bc67c7580e20dac518436bda3a042f89a927308833d7dc31b0",
+            "flat_mdl": str(YOI_WORK / "urs_flat.mdl"),
+            "flat_sha256": "ec700a2c44028234e97408c5672d3106a52af8f98d3dbfd6356dd6fe74ab03e3",
+        },
+    ],
+}
+SUFFIX = " \u00b7 \u5e73\u8db3\uff08\u65e0\u978b\uff09"
+TITLE_SUFFIX = "\uff5c\u5e73\u8db3\u8ffd\u52a0"
+DESC = "\u4ec5\u66ff\u6362\u4e3a\u5df2\u6821\u51c6\u7684\u5e73\u8db3\u811a\u548c\u889c\u4f53\uff0c\u4fdd\u7559\u539f\u4f53\u578b\u4e0e\u8d34\u56fe\u9009\u9879\u3002"
+MAX_META = 4 * 1024 * 1024
+MAX_MODEL = 100 * 1024 * 1024
+
+
+class InputError(ValueError):
+    pass
+
+
+def require(actual, why):
+    if not actual:
+        raise InputError(why)
+
+
+def json_bytes(data):
+    def pairs(seq):
+        result = {}
+        for key, value in seq:
+            require(key not in result, f"Duplicate JSON key: {key!r}")
+            result[key] = value
+        return result
+    return json.loads(data, object_pairs_hook=pairs)
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def norm(path):
+    require(isinstance(path, str) and bool(path), "Empty or invalid archive path.")
+    clean = path.replace("\\", "/")
+    require(all(s not in ("", ".", "..") and ":" not in s and "\0" not in s
+                for s in clean.split("/")), f"Unsafe archive path: {path!r}")
+    return clean.casefold()
+
+
+def index(z):
+    result = {}
+    for entry in z.infolist():
+        key = norm(entry.filename.rstrip("/"))
+        require(key not in result, f"Duplicate ZIP entry: {entry.filename}")
+        require(not entry.flag_bits & 1, f"Encrypted ZIP entry: {entry.filename}")
+        result[key] = entry
+    return result
+
+
+def read_meta(z, index):
+    entry = index.get("meta.json")
+    require(entry and entry.file_size <= MAX_META, "Missing or oversized meta.json.")
+    j = json_bytes(z.read(entry))
+    require(isinstance(j, dict) and isinstance(j.get("Groups"), list) and
+            isinstance(j.get("DefaultData"), dict), "This package does not use the supported embedded Groups manifest.")
+    require(all(isinstance(g, dict) and isinstance(g.get("Options", []), list)
+                for g in j["Groups"]), "Invalid option group structure.")
+    return j
+
+
+def files(o):
+    require(isinstance(o, dict), "Invalid option record.")
+    r = o.get("Files", {})
+    require(isinstance(r, dict), "Invalid Files mapping.")
+    return r
+
+
+def references(meta, ix):
+    for opt in [meta["DefaultData"]] + [o for g in meta["Groups"] for o in g.get("Options", [])]:
+        for path in files(opt).values():
+            key = norm(path)
+            require(key in ix and not ix[key].is_dir(), f"Missing mapped archive file: {path}")
+
+
+def named(records, name, label):
+    require(isinstance(name, str) and bool(name), f"{label} has no name.")
+    matches = [r for r in records if isinstance(r, dict) and r.get("Name") == name]
+    require(len(matches) == 1, f"{label} not uniquely recognized: {name!r}.")
+    return matches[0]
+
+
+def lookup_file(o, game):
+    matches = [v for k, v in files(o).items() if norm(k) == norm(game)]
+    require(len(matches) <= 1, f"Conflicting entries for {game}.")
+    return matches[0] if matches else None
+
+
+def replace_file(o, game, path):
+    target = o.setdefault("Files", {})
+    for k in list(target):
+        if norm(k) == norm(game):
+            del target[k]
+    target[game] = path.replace("/", "\\")
+
+
+def validate_model(data, expected, label):
+    require(isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected) is not None,
+            f"{label}: missing certified SHA-256.")
+    require(100 < len(data) <= MAX_MODEL, f"{label}: invalid model size.")
+    actual = hashlib.sha256(data).hexdigest()
+    require(actual == expected, f"{label}: model does not match the calibration; no output written.")
+
+
+BLENDER = Path(os.environ.get("FF14_BLENDER", "blender.exe"))
+TEXTOOLS = Path(os.environ.get("FF14_TEXTOOLS", "ConsoleTools.exe"))
+DEVKIT = Path(os.environ.get("FF14_NEOS_REF", str(ROOT / "Feet_0.0.npz")))
+ASSET_SHA = {
+    "Feet_0.0.npz": "82e9ebf394ead54db782a6522710ae687a2cfee46a34a52671c1851050cda8fa",
+    "neo_coords.npy": "f758024b473ea7e203191e9274d307365159ab91ab4994313db83eefa993495d",
+    "urs_coords.npy": "6c5bfaee932ba0b34f38836d5061e55dd90407a59896262302e295b2d278224e",
+    "urs_final_coords.npy": "6506916603074adfb43a30a2f64ac913cea9cf10e224bcfeffd8b7c52aa2703d",
+}
+BASE_SHO = "chara/equipment/e0001/model/c0201e0001_sho.mdl"
+MAX_FOOT_Y = 0.151066
+
+
+def assets(path):
+    require(path.is_file() and digest(path) == ASSET_SHA["Feet_0.0.npz" if path == DEVKIT else path.name],
+            f"Verified calibration asset missing or changed: {path}")
+    return path
+
+
+def exec_tool(exe, *args):
+    require(exe.is_file(), f"Required local tool not found: {exe}")
+    args = [str(exe), *(str(s) for s in args)]
+    result = subprocess.run(args, cwd=exe.parent, capture_output=True, timeout=180,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        excerpt = (result.stdout + result.stderr).decode("utf-8", errors="replace").strip()
+        raise InputError(f"{exe.name} failed ({result.returncode}): {excerpt[-2200:]}")
+
+
+def sql_readonly(db):
+    return sqlite3.connect(db.resolve(strict=True).as_uri() + "?mode=ro", uri=True)
+
+
+def mesh_rows(c, m):
+    rows = c.execute("select vertex_id, position_x, position_y, position_z from vertices where mesh=? order by vertex_id", (m,)).fetchall()
+    require(rows and all(r[0] == i for i, r in enumerate(rows)), f"Unexpected vertex indices in mesh {m}.")
+    f = [r[0] for r in c.execute("select vertex_id from indices where mesh=? order by index_id", (m,))]
+    require(f and len(f) % 3 == 0 and min(f) >= 0 and max(f) < len(rows), f"Invalid triangle indices in mesh {m}.")
+    return [r[1:] for r in rows], [tuple(f[i:i+3]) for i in range(0, len(f), 3)]
+
+
+def blender_stage(db, work):
+    import bpy
+    import numpy as np
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import foot_convert
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    def make_obj(name, verts, faces):
+        m = bpy.data.meshes.new(name)
+        m.from_pydata(verts, [], faces)
+        m.update()
+        o = bpy.data.objects.new(name, m)
+        bpy.context.scene.collection.objects.link(o)
+        return o
+    with np.load(assets(DEVKIT), allow_pickle=False) as f:
+        p, h, tri = [f[k].tolist() for k in ("flat", "heel", "triangles")]
+    make_obj("NeoS_Flat", p, tri)
+    make_obj("NeoS_Heel", h, tri)
+    with closing(sql_readonly(db)) as c:
+        a, fa = mesh_rows(c, 0)
+        b, fb = mesh_rows(c, 1)
+    g = make_obj("Skin_and_Stocking", a+b, fa+[tuple(i+len(a) for i in t) for t in fb])
+    mask = g.vertex_groups.new(name="FootTransfer")
+    mask.add([i for i, v in enumerate(a+b) if v[1] <= MAX_FOOT_Y], 1, "REPLACE")
+    cfg = {
+        "garment":g.name, "flat":"NeoS_Flat", "heel":"NeoS_Heel",
+        "direction":"heel_to_flat", "mask_group":mask.name,
+        "mapping":{"mode":"nearest_surface"}, "heel_amount":0.5,
+        "max_ref_gap":0.008, "max_output_move":0.095,
+    }
+    config = work/"settings.json"
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+    bpy.ops.wm.save_as_mainfile(filepath=str(work/"input.blend"))
+    foot_convert.run(config, work/"preview")
+    o = bpy.data.objects.get("Skin_and_Stocking__heel_to_flat")
+    require(o and len(o.data.vertices) == len(a)+len(b), "Live conversion returned wrong garment size.")
+    np.save(work/"live_coords.npy", np.array([tuple(v.co) for v in o.data.vertices]), allow_pickle=False)
+
+
+def produce_live(input_mesh, calibration, game, work):
+    import numpy as np
+    require(calibration in ("neo", "urs"), "Unexpected Yoi calibration.")
+    work.mkdir()
+    original, db, mdl, roundtrip = (work/f for f in ("original.mdl","source.db","flat.mdl","roundtrip.db"))
+    original.write_bytes(input_mesh)
+    print(f"Converting {calibration}: TexTools /unwrap -> NeoS Blender -> TexTools /wrap", flush=True)
+    exec_tool(TEXTOOLS, "/unwrap", original, db, game)
+    exec_tool(BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python",
+              Path(__file__).resolve(), "--", "--blender-stage", db, work)
+    live = np.load(work/"live_coords.npy", allow_pickle=False)
+    calibrated = np.load(assets(YOI_WORK/(calibration+"_coords.npy")), allow_pickle=False)
+    require(live.shape == calibrated.shape and np.allclose(live, calibrated, atol=2e-7, rtol=0),
+            "Live flat geometry differs from certified Yoi operation. No package written.")
+    if calibration == "urs":
+        final = np.load(assets(YOI_WORK/"urs_final_coords.npy"), allow_pickle=False)
+        require(final.shape == live.shape and np.max(np.linalg.norm(final-calibrated, axis=1)) < .000551,
+                "Unexpected URS toe correction magnitudes.")
+        live = (live + (final-calibrated)).astype(np.float32)
+    with closing(sqlite3.connect(db)) as c, c:
+        require(c.execute("select mesh,part from parts order by mesh,part").fetchall() == [(m,0) for m in range(5)],
+                "Yoi skin, stocking, shoe part structure does not match.")
+        require(c.execute("select count(*) from shape_vertices").fetchone() == (0,),
+                "Unexpected original shape data; not removing it.")
+        counts = []
+        offset = 0
+        for m in (0,1):
+            old, tris = mesh_rows(c, m)
+            p = np.asarray(old)
+            q = live[offset:offset+len(p)]
+            offset += len(p)
+            counts.append(len(p))
+            mask = p[:,1] <= MAX_FOOT_Y
+            require(p.shape == q.shape and np.isfinite(q).all()
+                    and np.array_equal(p[~mask].astype(np.float32), q[~mask].astype(np.float32)),
+                    "Coordinates changed outside foot or are non-finite.")
+            def degenerate(a):
+                t = a[tris]
+                return np.linalg.norm(np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0]),axis=1) < 1e-12
+            require(not np.any(degenerate(q) & ~degenerate(p)), "New degenerate triangle in flat foot model.")
+            weights = c.execute("select coalesce(bone_1_weight,0)+coalesce(bone_2_weight,0)+coalesce(bone_3_weight,0)+coalesce(bone_4_weight,0) from vertices where mesh=?", (m,))
+            require(max(abs(row[0]-1) for row in weights) < .004, "Unexpected existing bone-weight normalization.")
+            c.executemany("update vertices set position_x=?,position_y=?,position_z=? where mesh=? and part=0 and vertex_id=?",
+                          [(float(q[i,0]),float(q[i,1]),float(q[i,2]),m,int(i)) for i in np.nonzero(mask)[0]])
+        require(offset == len(live), "Flat mesh coordinate count mismatch.")
+        for t in ("vertices","indices","shape_vertices","parts","meshes","bones"):
+            # Approved Yoi profile only: these exact asset hashes identify 2–4 as shoes.
+            c.execute(f"delete from {t} where mesh>=2")
+        c.execute("delete from materials where material_id>=2")
+        c.execute("update parts set attributes='' where mesh=0")
+        for i, n in c.execute("select material_id,name from materials").fetchall():
+            c.execute("update materials set name=? where material_id=?", ("/"+n.lstrip("/").removesuffix(".mtrl")+".mtrl",i))
+    exec_tool(TEXTOOLS, "/wrap", db, mdl, BASE_SHO, "/tangents", "/autoscale", "/mats", "/attributes", "/heels")
+    require(mdl.is_file() and 10000 < mdl.stat().st_size <= MAX_MODEL, "Missing or invalid wrapped model.")
+    exec_tool(TEXTOOLS, "/unwrap", mdl, roundtrip, game)
+    with closing(sql_readonly(roundtrip)) as c, closing(sql_readonly(db)) as wanted:
+        require(c.execute("select mesh,attributes from parts order by mesh").fetchall() == [(0,''),(1,'atr_sv_a')]
+                and c.execute("select count(*) from shape_vertices").fetchone() == (0,),
+                "Flat model shoe components/shape/attributes mismatch.")
+        offset = 0
+        for m, n in enumerate(counts):
+            p, t = mesh_rows(c,m)
+            require(t == mesh_rows(wanted,m)[1] and np.allclose(p,live[offset:offset+n],atol=1e-7,rtol=0),
+                    "Flat MDL round-trip vertex or index mismatch.")
+            fields = ("normal_x,normal_y,normal_z,binormal_x,binormal_y,binormal_z,tangent_x,tangent_y,tangent_z,"
+                      "uv_1_u,uv_1_v,bone_1_id,bone_1_weight,bone_2_id,bone_2_weight,bone_3_id,bone_3_weight,bone_4_id,bone_4_weight")
+            sql = f"select {fields} from vertices where mesh=? order by vertex_id"
+            require(c.execute(sql,(m,)).fetchall() == wanted.execute(sql,(m,)).fetchall(),
+                    "Unexpected UV, weights or rendering vertex attributes changed during export.")
+            offset += n
+        require(c.execute("select name from materials order by material_id").fetchall()
+                == [('mt_c0201b0001_bibo',),('mt_c0201e0244_sho_a',)], "Unexpected read-back materials.")
+    return mdl.read_bytes()
+
+def calibrated_variants(z, meta, ix, profile, profile_dir, scratch):
+    require(isinstance(profile, dict) and isinstance(profile.get("variants"), list) and profile["variants"],
+            "Invalid calibration profile.")
+    g = named(meta["Groups"], profile.get("group"), "Body type group")
+    require(g.get("Type") == "Single", "Calibration expects a Single-choice body type group.")
+    names = [o.get("Name") for o in g["Options"] if isinstance(o, dict)]
+    payload = {}
+    new_options = []
+    for v in profile["variants"]:
+        require(isinstance(v, dict), "Invalid calibration variant.")
+        old = named(g["Options"], v.get("option"), "Body type option")
+        game = v.get("game")
+        require(isinstance(game, str) and re.fullmatch(r"chara/equipment/e\d{4}/model/c\d{4}e\d{4}_sho\.mdl",
+                game, re.IGNORECASE), "Target must be an explicit equipment shoe-slot model path.")
+        chosen = lookup_file(old, game)
+        if not chosen:
+            other = named(meta["Groups"], v.get("fallback_group"), "Baseline-shoe group")
+            require(other.get("Type") == "Single" and len(other["Options"]) == 1,
+                    "Baseline shoe path is not in an unconditional single-option group.")
+            fallback = named(other["Options"], v.get("fallback_option"), "Baseline-shoe option")
+            chosen = lookup_file(fallback, game)
+        require(chosen and norm(chosen) in ix, f"{old['Name']}: cannot establish original shoe route.")
+        source_info = ix[norm(chosen)]
+        require(100 < source_info.file_size <= MAX_MODEL, "Unexpected source model size.")
+        input_mesh = z.read(source_info)
+        validate_model(input_mesh, v.get("source_sha256"), f"{old['Name']} source")
+        if profile.get("pipeline") == "yoi_live":
+            require(profile is YOI, "Only the built-in Yoi profile supports this live pipeline.")
+            mesh = produce_live(input_mesh, v["calibration"], game, scratch / v["calibration"])
+        else:
+            mdl_path = (profile_dir / v["flat_mdl"]).resolve(strict=True)
+            if not (mdl_path.is_file() and mdl_path.suffix.lower() == ".mdl" and 100 < mdl_path.stat().st_size <= MAX_MODEL):
+                raise InputError(f"Missing or invalid local verified flat mesh: {mdl_path}")
+            mesh = mdl_path.read_bytes()
+            validate_model(mesh, v.get("flat_sha256"), f"{old['Name']} local flat mesh")
+        new_name = old["Name"] + SUFFIX
+        require(new_name not in names, f"Already present: {new_name!r}. Refusing a duplicate.")
+        names.append(new_name)
+        dst = f"flatfoot_gui/{len(new_options)+1:02d}/{game}"
+        require(norm(dst) not in ix and norm(dst) not in payload, f"Output payload collides: {dst}.")
+        o = copy.deepcopy(old)
+        o.update(Name=new_name, Description=DESC)
+        replace_file(o, game, dst)
+        new_options.append(o)
+        payload[norm(dst)] = (dst, mesh)
+    return g, new_options, payload
+
+
+def make(source, out, profile, profile_dir):
+    source = source.resolve(strict=True)
+    out = out.absolute()
+    require(source.is_file() and source.suffix.lower() == ".pmp", "Input must be an existing .pmp file.")
+    require(out.suffix.lower() == ".pmp", "Output filename must end in .pmp.")
+    require(out.parent.is_dir(), "Output directory must already exist.")
+    require(not os.path.lexists(out), f"Output already exists: {out}")
+    require(out.resolve() != source, "Refusing to overwrite the source package.")
+    source_sha = digest(source)
+    pending = None
+    try:
+        with ZipFile(source) as zin:
+            ix = index(zin)
+            original_meta = read_meta(zin, ix)
+            references(original_meta, ix)
+            meta = copy.deepcopy(original_meta)
+            with tempfile.TemporaryDirectory(prefix="flat_build_", dir=out.parent) as work:
+                g, options, models = calibrated_variants(zin, meta, ix, profile, profile_dir, Path(work))
+            g["Options"].extend(options)
+            meta["Name"] = str(meta.get("Name") or source.stem) + TITLE_SUFFIX
+            meta["Identifier"] = str(uuid.uuid4())
+            fd, p = tempfile.mkstemp(prefix=f".{out.stem}.", suffix=".pending", dir=out.parent)
+            os.close(fd)
+            pending = Path(p)
+            stored = os.environ.get("FF14_BATCH_STAGE") == "1"
+            def target_ent(ent):
+                cp=copy.copy(ent)
+                if stored: cp.compress_type=ZIP_STORED
+                return cp
+            with ZipFile(pending, "w", compression=ZIP_STORED if stored else ZIP_DEFLATED, compresslevel=4) as z:
+                for ent in zin.infolist():
+                    if norm(ent.filename.rstrip("/")) == "meta.json":
+                        continue
+                    if ent.is_dir():
+                        z.writestr(target_ent(ent), b"")
+                    else:
+                        with zin.open(ent) as fin, z.open(target_ent(ent), "w", force_zip64=ent.file_size >= 2**31) as fout:
+                            shutil.copyfileobj(fin, fout, 1024*1024)
+                z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"))
+                for name, data in models.values():
+                    z.writestr(name, data)
+            with ZipFile(pending) as z:
+                out_ix = index(z)
+                check = read_meta(z, out_ix)
+                references(check, out_ix)
+                require(check == meta, "Detailed manifest readback mismatch.")
+                require(z.testzip() is None, "Output ZIP CRC verification failed.")
+                for key, entry in ix.items():
+                    if key != "meta.json":
+                        other = out_ix.get(key)
+                        require(other and other.CRC == entry.CRC and other.file_size == entry.file_size,
+                                f"Existing asset changed: {entry.filename}.")
+        require(source_sha == digest(source), "Source package changed during operation.")
+        if os.name == "nt":
+            os.rename(pending, out)  # Windows rename is exclusive, unlike POSIX rename.
+        else:
+            os.link(pending, out)  # Exclusive creation on POSIX.
+            pending.unlink()
+        pending = None
+        print(json.dumps({
+            "status": "ok", "profile": profile.get("label"), "source": str(source),
+            "output": str(out), "source_sha256": source_sha, "output_sha256": digest(out),
+            "new_options": [o["Name"] for o in options], "default_options_preserved": True,
+            "game_fit_verified": False,
+        }, ensure_ascii=False, indent=2), flush=True)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("source", type=Path)
+    p.add_argument("output", type=Path)
+    p.add_argument("--profile", type=Path)
+    a = p.parse_args()
+    try:
+        # Explicit opt-in profiles are data only and never execute commands.
+        profile = json_bytes(a.profile.read_bytes()) if a.profile else YOI
+        make(a.source, a.output, profile, a.profile.resolve().parent if a.profile else ROOT)
+    except (InputError, OSError, KeyError, TypeError, ValueError, BadZipFile, subprocess.SubprocessError, sqlite3.Error) as e:
+        print(f"FLAT INPUT NOT SUPPORTED / STOPPED: {e}", file=sys.stderr, flush=True)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    if "--" in sys.argv and sys.argv[sys.argv.index("--") + 1:][:1] == ["--blender-stage"]:
+        blender_stage(*map(Path, sys.argv[sys.argv.index("--") + 2:]))
+    else:
+        sys.exit(main())

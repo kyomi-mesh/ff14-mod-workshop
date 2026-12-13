@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.exe
+*.dll
+*.zip
+*.pmp
+*.blend
+*.blend1
+*.npy
+*.npz
+*.tex
+*.mtrl
+*.mdl
+*.log
+工具设置.local.txt
+.env
