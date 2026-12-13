@@ -126,8 +126,8 @@ internal sealed class Workshop : Form {
     if(child==null)throw new InvalidOperationException("没有打开管理员窗口。");
    }
    Close();
-  } catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223) {
-   status.Text="已取消提权，仍在普通模式。";
+  } catch(System.ComponentModel.Win32Exception e) {
+   if(e.NativeErrorCode==1223)status.Text="已取消提权，仍在普通模式。"; else MessageBox.Show(this,"没能切到管理员模式："+e.Message,"管理员启动");
   } catch(Exception e) {
    MessageBox.Show(this,"没能切到管理员模式："+e.Message,"管理员启动");
   }

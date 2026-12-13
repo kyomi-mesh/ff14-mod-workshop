@@ -2,6 +2,7 @@
 import argparse, copy, hashlib, json, math, os, sqlite3, struct, subprocess, tempfile, uuid, zipfile
 from collections import defaultdict
 from contextlib import closing
+import flat_engine as manifests
 from pathlib import Path
 
 DEFAULT_MM = 1.0
@@ -159,9 +160,9 @@ def main():
         notes=[]; replacements={}
         with zipfile.ZipFile(src) as z:
             names=set(z.namelist());require(len(names)==len(z.infolist()),'源 ZIP 有重名')
-            meta=json.loads(z.read('meta.json'))
-            paths={v.replace('\\','/') for g in meta['Groups'] for o in g.get('Options',[]) for v in o.get('Files',{}).values()}
-            paths.update(v.replace('\\','/') for v in meta.get('DefaultData',{}).get('Files',{}).values())
+            header=json.loads(z.read('meta.json'))
+            meta=manifests.read_meta(z,manifests.index(z))
+            paths={v.replace('\\','/') for o in manifests.containers(meta) for v in o.get('Files',{}).values()}
             require(paths<=names,'源包引用不完整')
             for i,t in enumerate(targets):
                 ent=t['entry']; mesh=int(t['mesh'])
@@ -193,8 +194,9 @@ def main():
                 notes.append({'entry':ent,**stat})
                 print(ent,stat,flush=True)
             if cfg.get('test_name'):
-                meta['Name']=cfg['test_name'];meta['Identifier']=str(uuid.uuid4())
-                replacements['meta.json']=json.dumps(meta,ensure_ascii=False,indent=2).encode()
+                header['Name']=cfg['test_name']
+                if 'Identifier' in header or 'Groups' in header:header['Identifier']=str(uuid.uuid4())
+                replacements['meta.json']=json.dumps(header,ensure_ascii=False,indent=2).encode()
             fd,pending=tempfile.mkstemp(prefix='.knee_',suffix='.pending',dir=dst.parent);os.close(fd)
             try:
                 with zipfile.ZipFile(pending,'w') as out:

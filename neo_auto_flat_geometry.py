@@ -65,6 +65,13 @@ def fit(p,F,H,tri):
         f"不像已支持的 NeoS 高跟脚（拟合中位 {med*1000:.2f} mm，双侧 P90 {p90*1000:.2f} mm），未猜测")
     return t,F+k*d,dict(heel_amount=round(k,5),skin_median_mm=round(med*1000,3),skin_p90_mm=round(p90*1000,3))
 
+def empty_placeholder(m,i):
+    x=m.meshes[i]
+    if x.vertex_count!=0:return False
+    req(x.idx_count==0 and all(m.submeshes[x.submesh_index+j].idx_count==0 for j in range(x.submesh_count)),
+        "空网格仍引用三角面，不能安全处理")
+    return True
+
 def classify(m,style,F,H,tri):
     req(m.header.lod_count==1 and not any(len(getattr(m,k)) for k in
         ("shapes","shape_meshes","element_ids","terrain_shadow_meshes","terrain_shadow_submeshes","neck_morphs","face_data")),
@@ -86,7 +93,7 @@ def classify(m,style,F,H,tri):
     t,S,stat=fit(p,F,H,tri)
     parts=[]
     for i in range(len(m.meshes)):
-        if i==skin: continue
+        if i==skin or empty_placeholder(m,i): continue
         _,_,p,rows=streams(m,i)
         for j,(mask,faces) in enumerate(rows):
             ids=np.unique(faces); pts=p[ids]
@@ -106,14 +113,14 @@ def classify(m,style,F,H,tri):
              and x["maxy"]>.18 and x["near"][0]<.004 and x["near"][1]<.007 and x["near"][2]<.011}
     shoebits={b for b in styles for x in parts if onebit(x,b) and x["near"] is not None and x["both"]
              and x["miny"]<.055 and x["maxy"]<.30 and x["near"][1]>.011 and x["near"][2]>.023}
-    req(len(sockbits)==len(shoebits)==1 and not sockbits&shoebits,"袜身与鞋未形成可唯一分开的几何/开关组合")
-    sb=next(iter(sockbits)); bb=next(iter(shoebits))
-    req(not any((x["mask"]&(sb|bb)) and x["mask"]&~heelbit not in (sb,bb) for x in parts),
+    req(sockbits and len(shoebits)==1 and not sockbits&shoebits,"袜身与鞋未形成可唯一分开的几何/开关组合")
+    style_union=sum(sockbits); bb=next(iter(shoebits)); known=sockbits|{bb}
+    req(not any((x["mask"]&(style_union|bb)) and x["mask"]&~heelbit not in known for x in parts),
         "同一部件共用多个开关，保守停下")
-    req(not any((mask&(sb|bb)) for mask,_ in skin_parts),"脚皮与鞋或袜共用开关，保守停下")
-    req(not any(x["low"]>=32 and x["mask"]&~heelbit not in (sb,bb) for x in parts),
+    req(not any((mask&(style_union|bb)) for mask,_ in skin_parts),"脚皮与鞋或袜共用开关，保守停下")
+    req(not any(x["low"]>=32 and x["mask"]&~heelbit not in known for x in parts),
         "足区存在未分清的其他附件")
-    socks={(x["mesh"],x["part"]) for x in parts if onebit(x,sb)}
+    socks={(x["mesh"],x["part"]) for x in parts if any(onebit(x,b) for b in sockbits)}
     shoes={(x["mesh"],x["part"]) for x in parts if onebit(x,bb)}
     req(socks and shoes,"未确认独立鞋和袜")
     stat.update(skin=skin,sock_parts=sorted(socks),shoe_parts=sorted(shoes))
@@ -184,6 +191,7 @@ def rebuild(m,result,F,tri):
     specs=[]
     attr=[("heels_offset=0.0000" if (1<<i)==heelbit else a) for i,a in enumerate(m.attributes)]
     for i,md in enumerate(m.meshes):
+        if empty_placeholder(m,i):continue
         a,b,p,parts=streams(m,i)
         keep=[(j,f,mask&~heelbit) for j,(mask,f) in enumerate(parts) if (i,j) not in shoes]
         if not keep:continue
@@ -256,24 +264,27 @@ def invoke(a):
         ix=pack.index(z);meta=pack.read_meta(z,ix);routes,_=pack.inspect_shoe_routes(z,meta,ix)
         candidates=[]; rejects=[]
         eye={}
-        for r in routes:
+        effective=pack.effective_shoes(meta,routes)
+        for r in effective:
             g=r["group_index"];o=r["option_index"]
-            if r["kind"]!="option" or meta["Groups"][g].get("Type")!="Single":continue
+            if meta["Groups"][g].get("Type")!="Single":continue
             group=meta["Groups"][g];opt=group["Options"][o]
             label=f"{group.get('Name','')} → {opt.get('Name','')}"
             try:
                 req(not group.get("Condition") and not opt.get("Condition") and not group.get("Containers"),
                     "条件选项暂不自动追加")
-                req(not any(row["game"]==r["game"] and row["group_index"]!=g for row in routes),
-                    "多个组同时覆盖这个鞋槽，无法安全判断优先级")
-                req(sum(1 for row in routes if row["group_index"]==g and row["option_index"]==o
-                        and row["kind"]=="option")==1,"单个选项覆盖多个鞋槽模型，暂不自动追加")
+                req(not r.get("route_error"),
+                    r.get("route_error","多个组同时覆盖同一鞋槽"))
+                req(sum(1 for row in effective if row["group_index"]==g and row["option_index"]==o
+                        and row["kind"] in ("option","inherited"))==1,"单个选项覆盖多个鞋槽模型，暂不自动追加")
                 data=z.read(ix[pack.norm(r["member"])])
                 model=XIVModel.from_bytes(data)
                 hits=[];causes=[]
                 for family,(F,H,tri) in available.items():
                     try:
                         trial=classify(model,imc_mask(meta,r["game"]),F,H,tri)
+                        if family=="NeoS" and "Rue" not in available:
+                            req(trial[2]["skin_p90_mm"]<=2.4,"只配了 NeoS 且贴合度不足，不能排除其他体型")
                         trial[2]["family"]=family
                         hits.append((family,trial))
                     except (ValueError,AttributeError,KeyError,IndexError,AssertionError,RuntimeError,TypeError,OverflowError) as e:

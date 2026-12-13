@@ -1,6 +1,7 @@
 """FF14 Workshop v2: one selection, one publish directory, at most one final compressed PMP."""
 import argparse, copy, hashlib, json, os, shutil, subprocess, sys, tempfile, uuid, zipfile
 from contextlib import contextmanager
+import flat_engine as manifests
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
@@ -33,13 +34,8 @@ def bundle(src,dst,base):
         before=b.infolist(); after=a.infolist()
         need([(e.filename,e.CRC,e.file_size) for e in before]==[(e.filename,e.CRC,e.file_size) for e in after],"成品压缩回读不同")
         need(a.testzip() is None and set(o.namelist())<=set(a.namelist()),"成品包损坏或遗失了原资源")
-        meta=json.loads(a.read("meta.json"))
-        groups=meta.get("Groups",[])
-        assoc=[meta.get("DefaultData",{})]+[c for g in groups for k in ("Options","Containers") for c in g.get(k,[])]
-        names={n.replace("\\","/").casefold() for n in a.namelist()}
-        for c in assoc:
-            for path in c.get("Files",{}).values():
-                need(path.replace("\\","/").casefold() in names,"成品引用找不到："+path)
+        ix=manifests.index(a)
+        manifests.references(manifests.read_meta(a,ix),ix)
 
 @contextmanager
 def staging_directory(parent):

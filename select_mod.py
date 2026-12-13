@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 import argparse, json, os, re, subprocess, sys, tempfile, zipfile
 import knee_relief as k
+import flat_engine as manifests
 
 HERE=Path(__file__).resolve().parent
 TT = Path(os.environ.get("FF14_TEXTOOLS", "ConsoleTools.exe"))
@@ -135,8 +136,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='knee_selector_') as td:
         temp=Path(td)
         with zipfile.ZipFile(src) as z:
-            meta=json.loads(z.read('meta.json'))
-            k.require(meta.get('FileVersion')==4 and isinstance(meta.get('Groups'),list),'只支持目前验证过的 PMP v4 格式。')
+            meta=manifests.read_meta(z,manifests.index(z))
+
             k.require(not re.search(r'膝窝\s*1\.0\s*mm',meta.get('Name',''),re.I),'源包已标记为 1.0 mm 修复版，停止叠加。')
             candidates,missing,db_cache=identify(z,meta,digest,temp)
         if a.inspect_only:

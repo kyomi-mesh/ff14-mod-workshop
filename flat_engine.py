@@ -96,15 +96,55 @@ def index(z):
     return result
 
 
-def read_meta(z, index):
-    entry = index.get("meta.json")
-    require(entry and entry.file_size <= MAX_META, "Missing or oversized meta.json.")
-    j = json_bytes(z.read(entry))
-    require(isinstance(j, dict) and isinstance(j.get("Groups"), list) and
-            isinstance(j.get("DefaultData"), dict), "This package does not use the supported embedded Groups manifest.")
-    require(all(isinstance(g, dict) and isinstance(g.get("Options", []), list)
-                for g in j["Groups"]), "Invalid option group structure.")
-    return j
+def manifest_files(z, ix):
+    def read(name):
+        ent=ix.get(name)
+        require(ent is not None and ent.file_size<=MAX_META,
+                "缺少选项清单或文件过大："+name)
+        obj=json_bytes(z.read(ent))
+        require(isinstance(obj,dict),"选项清单不是对象："+name)
+        return obj
+    header=read("meta.json")
+    require(header.get("FileVersion") in (3,4),"暂不支持这个 PMP 版本")
+    if "Groups" in header or "DefaultData" in header:
+        require(isinstance(header.get("Groups"),list) and isinstance(header.get("DefaultData"),dict),
+                "内嵌选项清单不完整")
+        return header, []
+    names=[]
+    for k in ix:
+        m=re.fullmatch(r"group_(\d+)(?:_[^/]+)?\.json",k)
+        if m:names.append((int(m[1]),k))
+    names.sort()
+    require(names and len({n for n,_ in names})==len(names),"没有可唯一排列的分文件选项清单")
+    keys=[k for _,k in names]
+    return dict(header,DefaultData=read("default_mod.json"),Groups=[read(k) for k in keys]),keys
+
+
+def read_meta(z, ix):
+    m,_=manifest_files(z,ix)
+    require(all(isinstance(g,dict) and isinstance(g.get("Options",[]),list) and isinstance(g.get("Containers",[]),list)
+                for g in m["Groups"]), "PMP 选项结构不完整")
+    return m
+
+
+def manifest_updates(z, ix, before, after):
+    _,keys=manifest_files(z,ix)
+    if not keys:return {"meta.json":after}
+    require(before["DefaultData"]==after["DefaultData"] and len(keys)==len(after["Groups"]),
+            "分文件格式仅允许修改现有选项组")
+    header={k:v for k,v in after.items() if k not in ("Groups","DefaultData")}
+    updates={"meta.json":header}
+    for i,k in enumerate(keys):
+        if before["Groups"][i]!=after["Groups"][i]:updates[k]=after["Groups"][i]
+    return updates
+
+
+def containers(meta):
+    yield meta["DefaultData"]
+    for g in meta["Groups"]:
+        yield from g.get("Options",[])
+        yield from g.get("Containers",[])
+
 
 
 def files(o):
@@ -115,7 +155,7 @@ def files(o):
 
 
 def references(meta, ix):
-    for opt in [meta["DefaultData"]] + [o for g in meta["Groups"] for o in g.get("Options", [])]:
+    for opt in containers(meta):
         for path in files(opt).values():
             key = norm(path)
             require(key in ix and not ix[key].is_dir(), f"Missing mapped archive file: {path}")
@@ -332,6 +372,41 @@ def inspect_shoe_routes(z, meta, ix):
             scan(c,gi,ci,"container")
     return routes, asset
 
+def effective_shoes(meta,routes):
+    """Follow an unconditional base plus one independent single-choice overlay; never infer from labels."""
+    bygame={}
+    for r in routes:bygame.setdefault(r["game"],[]).append(r)
+    out=[]
+    for game,rr in bygame.items():
+        bases=[]; choices={}; bad=False
+        for r in rr:
+            gi,oi=r["group_index"],r["option_index"]
+            if r["kind"]=="default":
+                bases.append(r);continue
+            if r["kind"]!="option":
+                bad=True;break
+            g=meta["Groups"][gi]; o=g["Options"][oi]
+            if g.get("Type")!="Single" or g.get("Condition") or o.get("Condition") or g.get("Containers"):
+                bad=True;break
+            if len(g["Options"])==1:bases.append(r)
+            else:choices.setdefault(gi,{})[oi]=r
+        if bad or len(choices)>1 or len(bases)>1:
+            for r in rr:
+                if r["kind"]=="option":out.append(dict(r,route_error="多个组或条件同时控制这个鞋槽，先跳过"))
+            continue
+        if not choices:
+            out.extend(r for r in bases if r["kind"]=="option")
+            continue
+        gi,opts=next(iter(choices.items()))
+        group=meta["Groups"][gi]
+        for oi,o in enumerate(group["Options"]):
+            if o.get("Condition"):continue
+            if oi in opts:out.append(opts[oi])
+            elif bases:
+                out.append(dict(bases[0],group_index=gi,option_index=oi,kind="inherited"))
+    return out
+
+
 def summarize_shoes(meta, routes):
     rows=[]
     for r in routes:
@@ -365,10 +440,13 @@ def automatic_neo(z, meta, ix, source, work, scan=False):
     require(len(groups)==1,"不能唯一决定追加平足选项的组")
     gi=next(iter(groups)); g=meta["Groups"][gi]
     require(g["Type"]=="Single","只支持在单选组追加平足")
+    raw_routes,_=inspect_shoe_routes(z,meta,ix)
+    matched={(t["group_index"],t["option_index"],t["game"]):t for t in effective_shoes(meta,raw_routes) if not t.get("route_error")}
     seen=set();names={o["Name"] for o in g["Options"]};models={};options=[]
     for i,r in enumerate(rows,1):
         oi=r["option_index"]; game=norm(r["game"]); old=g["Options"][oi]
-        chosen=lookup_file(old,game)
+        routed=matched.get((gi,oi,game))
+        chosen=routed.get("member") if routed else None
         require(oi not in seen and SHOE_PATH.fullmatch(game) and chosen and norm(chosen)==norm(r["member"]),
                 "NEO 自动回报的选项与来源不一致")
         seen.add(oi)
@@ -511,7 +589,8 @@ def make(source, out, profile, profile_dir):
                     conversion_label = "NeoS/Rue auto geometry"
             g["Options"].extend(options)
             meta["Name"] = str(meta.get("Name") or source.stem) + TITLE_SUFFIX
-            meta["Identifier"] = str(uuid.uuid4())
+            if not manifest_files(zin,ix)[1] or "Identifier" in original_meta:meta["Identifier"] = str(uuid.uuid4())
+            updates=manifest_updates(zin,ix,original_meta,meta)
             fd, p = tempfile.mkstemp(prefix=f".{out.stem}.", suffix=".pending", dir=out.parent)
             os.close(fd)
             pending = Path(p)
@@ -522,14 +601,15 @@ def make(source, out, profile, profile_dir):
                 return cp
             with ZipFile(pending, "w", compression=ZIP_STORED if stored else ZIP_DEFLATED, compresslevel=4) as z:
                 for ent in zin.infolist():
-                    if norm(ent.filename.rstrip("/")) == "meta.json":
+                    if norm(ent.filename.rstrip("/")) in updates:
                         continue
                     if ent.is_dir():
                         z.writestr(target_ent(ent), b"")
                     else:
                         with zin.open(ent) as fin, z.open(target_ent(ent), "w", force_zip64=ent.file_size >= 2**31) as fout:
                             shutil.copyfileobj(fin, fout, 1024*1024)
-                z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"))
+                for key,data in updates.items():
+                    z.writestr(ix[key].filename,json.dumps(data,ensure_ascii=False,indent=2).encode("utf-8"))
                 for name, data in models.values():
                     z.writestr(name, data)
             with ZipFile(pending) as z:
@@ -539,7 +619,7 @@ def make(source, out, profile, profile_dir):
                 require(check == meta, "Detailed manifest readback mismatch.")
                 require(z.testzip() is None, "Output ZIP CRC verification failed.")
                 for key, entry in ix.items():
-                    if key != "meta.json":
+                    if key not in updates:
                         other = out_ix.get(key)
                         require(other and other.CRC == entry.CRC and other.file_size == entry.file_size,
                                 f"Existing asset changed: {entry.filename}.")
