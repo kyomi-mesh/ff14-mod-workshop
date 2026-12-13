@@ -28,7 +28,7 @@ internal sealed class Workshop : Form {
  Color ink=Color.FromArgb(31,40,50), sage=Color.FromArgb(24,99,85), light=Color.FromArgb(247,249,250);
  static readonly string[] Ops={"flat","knee","heel","texture"};
  public Workshop() {
-  Text="FF14 二次加工台 · Windows 分享版"; Size=new Size(920,805);MinimumSize=new Size(770,690);
+  Text="FF14 二次加工台 · NeoS／Rue 自动平足测试"; Size=new Size(920,805);MinimumSize=new Size(770,690);
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);
   AutoScaleMode=AutoScaleMode.Font;
   main.Dock=DockStyle.Fill;main.Padding=new Padding(16,10,16,8);main.ColumnCount=1;main.RowCount=13;
@@ -36,7 +36,14 @@ internal sealed class Workshop : Form {
   var header=new Panel{Dock=DockStyle.Fill};
   header.Controls.Add(new Label{Text="FF14 二次加工台",Font=new Font(Font.FontFamily,19,FontStyle.Bold),Location=new Point(2,0),AutoSize=true});
   header.Controls.Add(new Label{Text="一次选择，多项加工；不覆盖原包，不改 Simple Heels 设置",Location=new Point(4,36),AutoSize=true});
-  main.Controls.Add(header,0,0);
+  var headerGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty};
+  headerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+  headerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,185));
+  headerGrid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+  headerGrid.Controls.Add(header,0,0);
+  Style(run); run.Margin=new Padding(5,8,4,8);
+  headerGrid.Controls.Add(run,1,0);
+  main.Controls.Add(headerGrid,0,0);
   main.Controls.Add(FileRow("源 MOD",src,"选择目标包…","Penumbra MOD (*.pmp)|*.pmp",sourceLabel),0,3);
   src.TextChanged+=(s,e)=>{if(File.Exists(src.Text))dst.Text=Path.GetDirectoryName(src.Text);RefreshUI();};
   dst.ReadOnly=true;
@@ -46,7 +53,7 @@ internal sealed class Workshop : Form {
   editable.Add(folder);main.Controls.Add(Row("输出目录",dst,folder),0,6);
   outputPreview.ReadOnly=true;outputPreview.BackColor=Color.White;main.Controls.Add(Row("将生成的新文件",outputPreview,null),0,7);
   steps.CheckOnClick=true;steps.BorderStyle=BorderStyle.FixedSingle;steps.Dock=DockStyle.Fill;
-  steps.Items.AddRange(new[]{ "追加平足（无鞋）","修膝窝（默认 1.0 mm）","平足袜适配高跟鞋（MOD A → MOD B）","用原 MOD 贴图＋母模重做（预览）"});
+  steps.Items.AddRange(new[]{ "追加平足（无鞋，NeoS／Rue 自动识别）","修膝窝（默认 1.0 mm）","平足袜适配高跟鞋（MOD A → MOD B）","用原 MOD 贴图＋母模重做（预览）"});
   editable.Add(steps);
   steps.ItemCheck+=(s,e)=>BeginInvoke(new Action(RefreshUI));
   main.Controls.Add(Row("勾选操作",steps,null),0,1);
@@ -84,7 +91,7 @@ internal sealed class Workshop : Form {
   status.Dock=DockStyle.Fill;status.TextAlign=ContentAlignment.MiddleLeft;status.Text="先选一个未加工的 .pmp，再勾选操作。";
   main.Controls.Add(status,0,11);
   var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
-  foreach(var c in new[]{run,open,openLog}){Style(c);c.Width=134;c.Height=34;bar.Controls.Add(c);}
+  foreach(var c in new[]{open,openLog}){Style(c);c.Width=134;c.Height=34;bar.Controls.Add(c);}
   run.Text="开始加工";run.BackColor=sage;run.ForeColor=Color.White;
   run.Click+=async(s,e)=>await Execute();
   open.Text="打开结果目录";open.Click+=(s,e)=>{if(output!=null&&Directory.Exists(output))Process.Start("explorer.exe",Q(output));};
@@ -223,9 +230,9 @@ internal sealed class Workshop : Form {
 
 
 internal static class Setup {
- static readonly string[] Keys={"FF14_BLENDER","FF14_TEXTOOLS","FF14_XIVPY_ROOT","FF14_NEOS_REF","FF14_FLAT_CALIBRATION"};
- static readonly string[] Labels={"Blender 程序", "TexTools 控制台", "XIV Instant Edit 脚本目录（可选）", "NeoS 工程脚型（可选）", "已验证平足校准目录（可选）"};
- static readonly string[] Filters={"blender.exe|blender.exe","ConsoleTools.exe|ConsoleTools.exe",null,"配对脚型 (*.npz)|*.npz",null};
+ static readonly string[] Keys={"FF14_BLENDER","FF14_TEXTOOLS","FF14_XIVPY_ROOT","FF14_NEOS_REF","FF14_FLAT_CALIBRATION","FF14_RUE_REF"};
+ static readonly string[] Labels={"Blender 程序", "TexTools 控制台", "XIV Instant Edit 脚本目录", "NeoS 脚型（自动平足／袜鞋适配）", "已验证平足校准目录（可选）","Rue 工程脚型（可选）"};
+ static readonly string[] Filters={"blender.exe|blender.exe","ConsoleTools.exe|ConsoleTools.exe",null,"配对脚型 (*.npz)|*.npz",null,"Rue 配对脚型 (*.npz)|*.npz"};
  static readonly string FileName=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"工具设置.local.txt");
  static Dictionary<string,string> Values(){
   var vals=new Dictionary<string,string>();
@@ -250,13 +257,13 @@ internal static class Setup {
  }
  internal static void Edit(IWin32Window parent){
   var d=Values();
-  using(var f=new Form{Text="配套软件设置",StartPosition=FormStartPosition.CenterParent,Size=new Size(760,425),MinimumSize=new Size(650,390)}){
-   var t=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=3,RowCount=8};
+  using(var f=new Form{Text="配套软件设置",StartPosition=FormStartPosition.CenterParent,Size=new Size(780,510),MinimumSize=new Size(680,470),AutoScroll=true}){
+   var t=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=3,RowCount=9};
    t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,200));t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,90));
-   for(int i=0;i<5;i++)t.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
-   t.RowStyles.Add(new RowStyle(SizeType.Absolute,50));t.RowStyles.Add(new RowStyle(SizeType.Percent,100));t.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
-   var fields=new TextBox[5];
-   for(int i=0;i<5;i++){
+   for(int i=0;i<Keys.Length;i++)t.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
+   t.RowStyles.Add(new RowStyle(SizeType.Absolute,50));t.RowStyles.Add(new RowStyle(SizeType.Absolute,50));t.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
+   var fields=new TextBox[Keys.Length];
+   for(int i=0;i<Keys.Length;i++){
     int j=i;var box=new TextBox{Dock=DockStyle.Fill,Text=Read(d,Keys[i]),Margin=new Padding(0,5,5,4)};fields[i]=box;
     t.Controls.Add(new Label{Text=Labels[i],Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,i);
     t.Controls.Add(box,1,i);
@@ -268,45 +275,52 @@ internal static class Setup {
     t.Controls.Add(pick,2,i);
    }
 
-   var label=new Label{Text="修膝窝只填前两项。袜鞋适配要有 xivpy 和同体型脚型参照；平足按配置需要经过验证的校准。",Dock=DockStyle.Fill};
-   t.Controls.Add(label,0,5);t.SetColumnSpan(label,3);
-   var extract=new Button{Text="从 NeoS 工程生成脚型参照",Dock=DockStyle.Fill};
-   extract.Click+=async(s,e)=>{
+   var label=new Label{Text="选下面的 .blend，程序自动提取脚型；右侧也可选择已有参照。只用哪种就选哪种。",Dock=DockStyle.Fill};
+   t.Controls.Add(label,0,6);t.SetColumnSpan(label,3);
+   var save=new Button{Text="保存设置",Dock=DockStyle.Fill}; var extract=new Button{Text="选择 NeoS 工程素体 (.blend)",Dock=DockStyle.Fill};
+   var rueExtract=new Button{Text="选择 Rue 工程素体 (.blend)",Dock=DockStyle.Fill};
+   Func<bool,Task> extractFor=async(isRue)=>{
     try {
      var local=fields[0].Text.Trim();
      if(!File.Exists(local))throw new IOException("请先在上面选择 Blender 的 blender.exe。");
-     using(var src=new OpenFileDialog{Filter="NeoS 工程 (*.blend)|*.blend",CheckFileExists=true})
-     using(var dst=new SaveFileDialog{Filter="脚型参照 (*.npz)|*.npz",FileName="Feet_0.0.npz",OverwritePrompt=false}){
-      if(src.ShowDialog(f)!=DialogResult.OK||dst.ShowDialog(f)!=DialogResult.OK)return;
-      if(File.Exists(dst.FileName))throw new IOException("文件已经存在，请换新文件名。");
-      extract.Enabled=false;
-      string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"extract_reference.py");
+     using(var src=new OpenFileDialog{Title=(isRue?"Rue":"NeoS")+" 工程素体",Filter="Blender 工程 (*.blend)|*.blend",CheckFileExists=true}){
+      if(src.ShowDialog(f)!=DialogResult.OK)return;
+      var cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FF14Workshop","FootReferences");
+      Directory.CreateDirectory(cache);
+      var target=Path.Combine(cache,(isRue?"Rue-":"NeoS-")+Guid.NewGuid().ToString("N")+".npz");
+      extract.Enabled=rueExtract.Enabled=save.Enabled=false;
+      string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,isRue?"extract_rue_reference.py":"extract_reference.py");
       Func<string,string> q=x=>"\""+x+"\"";
-      var psi=new ProcessStartInfo(local,"-b --factory-startup --disable-autoexec "+q(src.FileName)+" --python-exit-code 1 --python "+q(script)+" -- "+q(dst.FileName)){
+      var psi=new ProcessStartInfo(local,"-b --factory-startup --disable-autoexec "+q(src.FileName)+" --python-exit-code 1 --python "+q(script)+" -- "+q(target)){
        UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
        StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
       using(var job=Process.Start(psi)){
        var so=job.StandardOutput.ReadToEndAsync();var se=job.StandardError.ReadToEndAsync();
        await Task.Run(new Action(job.WaitForExit));await Task.WhenAll(so,se);
-       if(job.ExitCode!=0||!File.Exists(dst.FileName)){
+       if(job.ExitCode!=0||!File.Exists(target)){
         string why=se.Result;int i=why.LastIndexOf("REF_ERROR: ",StringComparison.Ordinal);
         if(i>=0)why=why.Substring(i+11).Trim();else if(why.Length>900)why=why.Substring(why.Length-900);
-        throw new IOException(why.Length>0?why:"参照没有生成，请确认 Blender 和 NeoS 工程文件。");
+        throw new IOException(why.Length>0?why:"参照没有生成，请确认 Blender 和所选体型的工程文件。");
        }
       }
-      fields[3].Text=dst.FileName;
+      fields[isRue?5:3].Text=target;
       MessageBox.Show(f,"脚型参照已生成。点「保存设置」即可使用。","完成");
      }
     }catch(Exception ex){MessageBox.Show(f,ex.Message,"没有生成脚型");}
-    finally{extract.Enabled=true;}
+    finally{extract.Enabled=rueExtract.Enabled=save.Enabled=true;}
    };
-   t.Controls.Add(extract,1,6);
-   var save=new Button{Text="保存设置",Dock=DockStyle.Fill};
+   extract.Click+=async(sender,args)=>await extractFor(false);
+   rueExtract.Click+=async(sender,args)=>await extractFor(true);
+   var buttons=new TableLayoutPanel{ColumnCount=2,RowCount=1,Dock=DockStyle.Fill};
+   buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+   buttons.Controls.Add(extract,0,0);buttons.Controls.Add(rueExtract,1,0);
+   t.Controls.Add(buttons,0,7);t.SetColumnSpan(buttons,3);
+
    save.Click+=(s,e)=>{try{
-    var rows=new List<string>();for(int i=0;i<5;i++)rows.Add(Keys[i]+"="+fields[i].Text.Trim().Trim('"'));
+    var rows=new List<string>();for(int i=0;i<Keys.Length;i++)rows.Add(Keys[i]+"="+fields[i].Text.Trim().Trim('"'));
     File.WriteAllLines(FileName,rows.ToArray(),new UTF8Encoding(false));f.DialogResult=DialogResult.OK;
    }catch(Exception ex){MessageBox.Show(f,ex.Message,"设置未保存");}};
-   t.Controls.Add(save,2,7);f.Controls.Add(t);f.ShowDialog(parent);
+   t.Controls.Add(save,2,8);f.Controls.Add(t);f.ShowDialog(parent);
   }
  }
 }

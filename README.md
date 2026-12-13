@@ -2,14 +2,16 @@
 
 ## 下载 Windows 版
 
-**[直接下载 Windows ZIP（含 EXE 与使用说明）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
+- **[v0.2.0-beta.1 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.1/FF14-Mod-Workshop-Windows-v0.2.0-beta.1.zip)**：直接选择 NeoS／Rue 工程素体、按鞋槽和脚型匹配自动追加平足、开始按钮置顶。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.1)
+
+**[v0.1.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
 
 整包解压后双击 `FF14二次加工台.exe`。不需要自己编译，但仍需按使用说明配置依赖。GitHub 的 **Code → Download ZIP** 和 Releases 的 **Source code** 都是源码，不含 EXE。
 
 一个独立的 Windows 工具，用于加工 FF14 的 Penumbra MOD（`.pmp`）。可以一次选多项操作，生成新包，不会覆盖输入包，也不会自动安装或修改游戏插件设置。
 
 - **修膝窝**：给脚槽丝袜局部留出余量，默认 1.0 mm。
-- **追加平足**：需要与输入 MOD 匹配的已验证转换数据，不是任意高跟包都能自动处理。
+- **追加平足**：按实际鞋槽路径与脚型匹配，用 NeoS／Rue 配对参照自动追加；缺参照、匹配有歧义或鞋袜不能独立分离会报告原因。真实 Rue 尚未实测。
 - **平足丝袜配高跟鞋**：将 A 包的平足袜适配到 B 包的高跟鞋，再生成保留 B 原选项的新包。两边必须使用同一工程素体，且袜子须在脚槽单独建模。NeoS 已验证；Rue 未实测，不可混用参照。
 - **用原贴图＋母模重做**：生成 Blender 预览和贴图，不直接输出整袜 PMP。
 

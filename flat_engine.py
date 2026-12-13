@@ -32,7 +32,7 @@ YOI = {
             "calibration": "neo",
             "game": GAME,
             "fallback_group": "New Group",
-            "fallback_option": "New Option",
+            "inherited_option_asset": {"game": "chara/equipment/e0244/model/c0201e0244_top.mdl", "sha256": "6beee6d9e5906d4af19b57c7ff1ea63cf33edeef1bca0cdd4c0707a90da0db5d"},
             "source_sha256": "f8402db444f8dc02c82b50a94259aea657f4609887bb1cbf0b39e66c1ffe947e",
             "flat_mdl": str(YOI_WORK / "neo_flat.mdl"),
             "flat_sha256": "c07fa0b9e782fdb79836100d3204cde701e75a508ffff3e42a265bdb92270363",
@@ -164,7 +164,7 @@ MAX_FOOT_Y = 0.151066
 
 
 def assets(path):
-    require(path.is_file() and digest(path) == ASSET_SHA["Feet_0.0.npz" if path == DEVKIT else path.name],
+    require(path.is_file() and digest(path) == ASSET_SHA[path.name],
             f"Verified calibration asset missing or changed: {path}")
     return path
 
@@ -303,28 +303,161 @@ def produce_live(input_mesh, calibration, game, work):
                 == [('mt_c0201b0001_bibo',),('mt_c0201e0244_sho_a',)], "Unexpected read-back materials.")
     return mdl.read_bytes()
 
+SHOE_PATH = re.compile(r"chara/equipment/e(\d{4})/model/c\d{4}e\1_sho\.mdl", re.ASCII)
+
+def inspect_shoe_routes(z, meta, ix):
+    """Read only: game resource path, archive binding, and content hash. Names are display only."""
+    cache = {}
+    def asset(member):
+        nn = norm(member)
+        if nn not in cache:
+            e = ix.get(nn)
+            require(e is not None and 100 < e.file_size <= MAX_MODEL,
+                    "鞋槽模型缺失或大小异常：" + member)
+            with z.open(e) as f:
+                cache[nn] = hashlib.file_digest(f, "sha256").hexdigest()
+        return cache[nn]
+    routes = []
+    def scan(container, gi, oi, kind):
+        for target, member in files(container).items():
+            game = norm(target)
+            if SHOE_PATH.fullmatch(game):
+                routes.append(dict(group_index=gi, option_index=oi, kind=kind,
+                    game=game, member=member, sha256=asset(member)))
+    scan(meta["DefaultData"],None,None,"default")
+    for gi,g in enumerate(meta["Groups"]):
+        for oi,o in enumerate(g.get("Options",[])):
+            scan(o,gi,oi,"option")
+        for ci,c in enumerate(g.get("Containers",[])):
+            scan(c,gi,ci,"container")
+    return routes, asset
+
+def summarize_shoes(meta, routes):
+    rows=[]
+    for r in routes:
+        gi,oi = r["group_index"],r["option_index"]
+        g = meta["Groups"][gi] if gi is not None else None
+        o=(g.get("Options" if r["kind"]=="option" else "Containers",[])[oi] if g is not None else None)
+        rows.append(dict(r, group=g.get("Name","") if g else "默认资源",
+                         option=o.get("Name","") if o else ""))
+    return rows
+
+class UnmatchedCalibration(InputError):
+    pass
+
+
+def automatic_neo(z, meta, ix, source, work, scan=False):
+    work.mkdir()
+    exe=Path(__file__).resolve().parent/"neo_auto_flat_geometry.py"
+    require(exe.is_file(),"缺少 NEO 自动转平足脚本")
+    args=["-b","--factory-startup","--python-exit-code","1","--python",exe,
+          "--",source,work]
+    if scan:args.append("--scan")
+    exec_tool(BLENDER,*args)
+    report=json_bytes((work/"neo-auto-report.json").read_bytes())
+    rows=report["candidates"]
+    for family,why in report.get("unavailable",{}).items():print(f"{family}：跳过，{why}。",flush=True)
+    for r in report.get("rejected",[]):
+        print("NEO 自动：跳过 "+r["label"]+" — "+r["reason"],flush=True)
+    if scan:return report
+    require(rows,"没有能安全转换的 NeoS／Rue 模型；可能缺少匹配参照，或鞋袜无法分开。未生成新包。")
+    groups={r["group_index"] for r in rows}
+    require(len(groups)==1,"不能唯一决定追加平足选项的组")
+    gi=next(iter(groups)); g=meta["Groups"][gi]
+    require(g["Type"]=="Single","只支持在单选组追加平足")
+    seen=set();names={o["Name"] for o in g["Options"]};models={};options=[]
+    for i,r in enumerate(rows,1):
+        oi=r["option_index"]; game=norm(r["game"]); old=g["Options"][oi]
+        chosen=lookup_file(old,game)
+        require(oi not in seen and SHOE_PATH.fullmatch(game) and chosen and norm(chosen)==norm(r["member"]),
+                "NEO 自动回报的选项与来源不一致")
+        seen.add(oi)
+        e=ix.get(norm(chosen))
+        require(e is not None and hashlib.sha256(z.read(e)).hexdigest()==r["sha256"],
+                "导出前发现模型内容不一致")
+        name=old["Name"]+SUFFIX
+        require(name not in names,"这个选项已追加过平足，未重复追加")
+        names.add(name)
+        require(r["flat_file"]==f"neo_flat_{i}.mdl","生成文件编号异常")
+        b=(work/r["flat_file"]).read_bytes()
+        validate_model(b,r["flat_sha256"],name)
+        entry=f"flatfoot_neo_auto/{i:02d}/{game}"
+        require(norm(entry) not in ix and norm(entry) not in models,"新模型路径已被使用")
+        o=copy.deepcopy(old);o.update(Name=name,Description=DESC)
+        if "Id" in o:o["Id"]=str(uuid.uuid4())
+        if "Identifier" in o:o["Identifier"]=str(uuid.uuid4())
+        replace_file(o,game,entry);options.append(o);models[norm(entry)]=(entry,b)
+        print(f"{r['family']} 自动：{old['Name']}，脚型拟合 P90 {r['skin_p90_mm']:.2f} mm；鞋与袜独立",flush=True)
+    return g,options,models
+
+
+
+def resolve_calibrated(z, meta, ix, profile):
+    routes, asset = inspect_shoe_routes(z,meta,ix)
+    require(routes,"没有在包内映射中找到鞋槽模型（_sho.mdl）")
+    selected_groups=set()
+    work=[]
+    used=set()
+    variants=profile.get("variants")
+    require(isinstance(variants,list) and variants,"平足校准没有模型条目")
+    for v in variants:
+        require(isinstance(v,dict),"平足校准条目无效")
+        game = norm(v["game"])
+        needhash=v.get("source_sha256")
+        require(SHOE_PATH.fullmatch(game) and isinstance(needhash,str) and re.fullmatch(r"[0-9a-f]{64}",needhash),
+                "平足校准必须声明实际鞋槽路径及模型 SHA-256")
+        proof=v.get("inherited_option_asset")
+        hits=[]
+        if proof is None:
+            for r in routes:
+                if r["kind"]!="option" or r["game"]!=game or r["sha256"]!=needhash:continue
+                gi,oi=r["group_index"],r["option_index"]
+                if meta["Groups"][gi].get("Type")=="Single":hits.append((gi,oi,r["member"]))
+        else:
+            require(isinstance(proof,dict) and isinstance(proof.get("game"),str)
+                    and re.fullmatch(r"[0-9a-f]{64}",str(proof.get("sha256",""))),
+                    "继承默认鞋的体型必须提供另一份模型的路径和 SHA-256")
+            for gi,g in enumerate(meta["Groups"]):
+                if g.get("Type")!="Single":continue
+                for oi,o in enumerate(g.get("Options",[])):
+                    if lookup_file(o,game):continue
+                    p=lookup_file(o,proof["game"])
+                    if not p or norm(p) not in ix or asset(p)!=proof["sha256"]:continue
+                    others=[r for r in routes if r["game"]==game and r["group_index"]!=gi]
+                    if len(others)!=1:continue
+                    r=others[0]
+                    always = r["kind"]=="default"
+                    if r["kind"]=="option":
+                        base=meta["Groups"][r["group_index"]]
+                        always=(base.get("Type")=="Single" and len(base["Options"])==1
+                                and not any(k in base for k in ("Conditions","Condition"))
+                                and not any(k in base["Options"][0] for k in ("Conditions","Condition")))
+                    if always and r["sha256"]==needhash:
+                        hits.append((gi,oi,r["member"]))
+        if not hits:
+            summary=summarize_shoes(meta,routes)
+            choices="；".join(f"{r['group']} → {r['option']}" for r in summary[:12])
+            raise UnmatchedCalibration(f"已按实际鞋槽模型识别 {len(routes)} 个候选：{choices}。"
+                             "现有平足校准与包里的模型不匹配，未改包。需要对应的脚型和网格校准，不能靠改选项名解决。")
+        require(len({h[0] for h in hits})==1,"同一校准在多个选项组命中，不能确定应追加到哪个组")
+        for gi,oi,member in hits:
+            require((gi,oi) not in used,"同一包选项命中多个平足校准，已停止")
+            used.add((gi,oi));selected_groups.add(gi);work.append((v,gi,oi,member))
+    require(len(selected_groups)==1,"候选分散在多个互相独立的组，不能安全追加")
+    return meta["Groups"][next(iter(selected_groups))],work
+
+
+
 def calibrated_variants(z, meta, ix, profile, profile_dir, scratch):
     require(isinstance(profile, dict) and isinstance(profile.get("variants"), list) and profile["variants"],
             "Invalid calibration profile.")
-    g = named(meta["Groups"], profile.get("group"), "Body type group")
-    require(g.get("Type") == "Single", "Calibration expects a Single-choice body type group.")
+    g, swaps = resolve_calibrated(z, meta, ix, profile)
     names = [o.get("Name") for o in g["Options"] if isinstance(o, dict)]
     payload = {}
     new_options = []
-    for v in profile["variants"]:
-        require(isinstance(v, dict), "Invalid calibration variant.")
-        old = named(g["Options"], v.get("option"), "Body type option")
-        game = v.get("game")
-        require(isinstance(game, str) and re.fullmatch(r"chara/equipment/e\d{4}/model/c\d{4}e\d{4}_sho\.mdl",
-                game, re.IGNORECASE), "Target must be an explicit equipment shoe-slot model path.")
-        chosen = lookup_file(old, game)
-        if not chosen:
-            other = named(meta["Groups"], v.get("fallback_group"), "Baseline-shoe group")
-            require(other.get("Type") == "Single" and len(other["Options"]) == 1,
-                    "Baseline shoe path is not in an unconditional single-option group.")
-            fallback = named(other["Options"], v.get("fallback_option"), "Baseline-shoe option")
-            chosen = lookup_file(fallback, game)
-        require(chosen and norm(chosen) in ix, f"{old['Name']}: cannot establish original shoe route.")
+    for v,gi,oi,chosen in swaps:
+        old = meta["Groups"][gi]["Options"][oi]
+        game = norm(v["game"])
         source_info = ix[norm(chosen)]
         require(100 < source_info.file_size <= MAX_MODEL, "Unexpected source model size.")
         input_mesh = z.read(source_info)
@@ -359,6 +492,7 @@ def make(source, out, profile, profile_dir):
     require(out.parent.is_dir(), "Output directory must already exist.")
     require(not os.path.lexists(out), f"Output already exists: {out}")
     require(out.resolve() != source, "Refusing to overwrite the source package.")
+    conversion_label = profile.get("label")
     source_sha = digest(source)
     pending = None
     try:
@@ -368,7 +502,13 @@ def make(source, out, profile, profile_dir):
             references(original_meta, ix)
             meta = copy.deepcopy(original_meta)
             with tempfile.TemporaryDirectory(prefix="flat_build_", dir=out.parent) as work:
-                g, options, models = calibrated_variants(zin, meta, ix, profile, profile_dir, Path(work))
+                try:
+                    g, options, models = calibrated_variants(zin, meta, ix, profile, profile_dir, Path(work))
+                except UnmatchedCalibration:
+                    if profile is not YOI: raise
+                    print("旧的精确校准未命中，改用 NeoS 自动几何匹配。",flush=True)
+                    g, options, models = automatic_neo(zin, meta, ix, source, Path(work)/"neo-auto")
+                    conversion_label = "NeoS/Rue auto geometry"
             g["Options"].extend(options)
             meta["Name"] = str(meta.get("Name") or source.stem) + TITLE_SUFFIX
             meta["Identifier"] = str(uuid.uuid4())
@@ -411,7 +551,7 @@ def make(source, out, profile, profile_dir):
             pending.unlink()
         pending = None
         print(json.dumps({
-            "status": "ok", "profile": profile.get("label"), "source": str(source),
+            "status": "ok", "profile": conversion_label, "source": str(source),
             "output": str(out), "source_sha256": source_sha, "output_sha256": digest(out),
             "new_options": [o["Name"] for o in options], "default_options_preserved": True,
             "game_fit_verified": False,
@@ -424,12 +564,34 @@ def make(source, out, profile, profile_dir):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path)
-    p.add_argument("output", type=Path)
+    p.add_argument("output", type=Path, nargs="?")
     p.add_argument("--profile", type=Path)
+    p.add_argument("--recognize-only", action="store_true")
+    p.add_argument("--recognize-auto", action="store_true")
     a = p.parse_args()
     try:
         # Explicit opt-in profiles are data only and never execute commands.
         profile = json_bytes(a.profile.read_bytes()) if a.profile else YOI
+        if a.recognize_auto:
+            with tempfile.TemporaryDirectory(prefix="neo-recognize-") as w, ZipFile(a.source) as z:
+                ix=index(z); meta=read_meta(z,ix)
+                print(json.dumps(automatic_neo(z,meta,ix,a.source,Path(w)/"neo-scan",scan=True),
+                                 ensure_ascii=False,indent=2),flush=True)
+            return 0
+        if a.recognize_only:
+            with ZipFile(a.source) as z:
+                ix = index(z)
+                meta = read_meta(z, ix)
+                routes,_ = inspect_shoe_routes(z,meta,ix)
+                status = {"routes": summarize_shoes(meta,routes)}
+                try:
+                    g, work = resolve_calibrated(z,meta,ix,profile)
+                    status["calibrated_options"] = [meta["Groups"][gi]["Options"][oi].get("Name","") for _,gi,oi,_ in work]
+                except InputError as e:
+                    status["calibration_blocker"] = str(e)
+                print(json.dumps(status,ensure_ascii=False,indent=2),flush=True)
+            return 0
+        require(a.output is not None,"需要指定输出文件；只识别可用 --recognize-only")
         make(a.source, a.output, profile, a.profile.resolve().parent if a.profile else ROOT)
     except (InputError, OSError, KeyError, TypeError, ValueError, BadZipFile, subprocess.SubprocessError, sqlite3.Error) as e:
         print(f"FLAT INPUT NOT SUPPORTED / STOPPED: {e}", file=sys.stderr, flush=True)
