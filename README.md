@@ -2,11 +2,11 @@
 
 ## 下载 Windows 版
 
-- **[v0.2.0-beta.2 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.2/FF14-Mod-Workshop-Windows-v0.2.0-beta.2.zip)**：直接选择 NeoS／Rue 工程素体、按鞋槽和脚型匹配自动追加平足、开始按钮置顶。默认普通启动，权限受限时可从界面选择「管理员启动」。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.2)
+- **[v0.2.0-beta.3 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.3/FF14-Mod-Workshop-Windows-v0.2.0-beta.3.zip)**：直接选择 NeoS／Rue 工程素体、按鞋槽和脚型匹配自动追加平足、开始按钮置顶。默认普通启动，权限受限时可从界面选择「管理员启动」。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.3)
 
 **[v0.1.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
 
-整包解压后双击 `FF14二次加工台.exe`。不需要自己编译，但仍需按使用说明配置依赖。GitHub 的 **Code → Download ZIP** 和 Releases 的 **Source code** 都是源码，不含 EXE。
+全部解压，保留 EXE 旁的程序组件文件夹，然后双击 `FF14二次加工台.exe`。不需要自己编译，但仍需按使用说明配置依赖。GitHub 的 **Code → Download ZIP** 和 Releases 的 **Source code** 都是源码，不含 EXE。
 
 一个独立的 Windows 工具，用于加工 FF14 的 Penumbra MOD（`.pmp`）。可以一次选多项操作，生成新包，不会覆盖输入包，也不会自动安装或修改游戏插件设置。
 
@@ -17,7 +17,7 @@
 
 ## 使用
 
-需准备 Windows、Blender、已配置游戏目录的 FF14 TexTools（ConsoleTools.exe）。部分功能另需 XIV Instant Edit、匹配的脚型参照或自备母模。详见[使用说明](先看我_使用说明.txt)。
+需准备 Windows 和 Blender。修膝窝、母模重做或需执行旧校准时另外配置 FF14 TexTools（ConsoleTools.exe）。部分功能另需 XIV Instant Edit、匹配的脚型参照或自备母模。详见[使用说明](先看我_使用说明.txt)。
 
 仓库只放工具源码和文档。不包含游戏或 MOD、模型、贴图、工程素体、母模、脚型或校准数据，也不包含第三方程序。请自行准备有权使用的资源。本项目不是 Square Enix、Penumbra、TexTools 或 XIV Instant Edit 官方产品。
 

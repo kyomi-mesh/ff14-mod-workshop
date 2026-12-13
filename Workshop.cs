@@ -12,7 +12,7 @@ internal sealed class Workshop : Form {
 
 
 
- readonly string root=AppDomain.CurrentDomain.BaseDirectory;
+ readonly string root=ToolPaths.Components();
  readonly TextBox src=new TextBox(), dst=new TextBox(), log=new TextBox(), input=new TextBox();
  readonly TextBox mother=new TextBox(), tex=new TextBox(), flat=new TextBox(), donor=new TextBox(), reverse=new TextBox();
  readonly CheckedListBox steps=new CheckedListBox();
@@ -56,7 +56,9 @@ internal sealed class Workshop : Form {
   headerGrid.Controls.Add(topActions,1,0);
   main.Controls.Add(headerGrid,0,0);
   main.Controls.Add(FileRow("源 MOD",src,"选择目标包…","Penumbra MOD (*.pmp)|*.pmp",sourceLabel),0,3);
-  src.TextChanged+=(s,e)=>{if(File.Exists(src.Text))dst.Text=Path.GetDirectoryName(src.Text);RefreshUI();};
+  var personal=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+  if(Directory.Exists(personal))dst.Text=personal;
+  src.TextChanged+=(s,e)=>{if(File.Exists(src.Text)&&!Directory.Exists(dst.Text))dst.Text=Path.GetDirectoryName(src.Text);RefreshUI();};
   dst.ReadOnly=true;
   var folder=Btn("选择目录");folder.Click+=(s,e)=>{
    using(var d=new FolderBrowserDialog()){if(Directory.Exists(dst.Text))d.SelectedPath=dst.Text;if(d.ShowDialog(this)==DialogResult.OK)dst.Text=d.SelectedPath;}RefreshUI();
@@ -206,7 +208,9 @@ internal sealed class Workshop : Form {
  async Task Execute() {
   log.Clear();
   try{
-   var settings=Setup.Resolved(); string py=Setup.Python(settings);
+      if(!File.Exists(Path.Combine(root,"batch_engine_v3.py")))
+    throw new IOException("程序组件找不到。请先把 ZIP 全部解压，不要只复制 EXE。");
+   var settings=Setup.Resolved(Checked(1)||Checked(3)); string py=Setup.Python(settings);
    var selected=new List<string>();for(int i=0;i<4;i++)if(Checked(i))selected.Add(Ops[i]);
    string to=Target();
    var args=new List<string>{Path.Combine(root,"batch_engine_v3.py"),src.Text,to,"--steps",String.Join(",",selected)};
@@ -261,6 +265,39 @@ internal sealed class Workshop : Form {
 
 
 
+internal static class ToolPaths {
+ internal static string Components() {
+  var app=AppDomain.CurrentDomain.BaseDirectory;
+  var packed=Path.Combine(app,"程序组件");
+  return Directory.Exists(packed)?packed:app;
+ }
+ internal static string FindInstalled(string fileName,string productFolder) {
+  var paths=new List<string>();
+  try {
+   foreach(var key in new[]{"ProgramFiles","ProgramW6432"}) {
+    var home=Environment.GetEnvironmentVariable(key);
+    if(String.IsNullOrEmpty(home))continue;
+    var folder=Path.Combine(home,productFolder);
+    paths.Add(Path.Combine(folder,fileName));
+    if(Directory.Exists(folder)){
+     var versions=Directory.GetDirectories(folder);
+     Array.Sort(versions,StringComparer.OrdinalIgnoreCase);Array.Reverse(versions);
+     foreach(var p in versions)paths.Add(Path.Combine(p,fileName));
+    }
+   }
+  } catch(UnauthorizedAccessException){} catch(IOException){}
+  if(fileName=="blender.exe"){
+   try {
+    var steam=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam","SteamPath",null) as string;
+    if(!String.IsNullOrEmpty(steam)&&Path.IsPathRooted(steam))paths.Add(Path.Combine(steam,"steamapps","common","Blender",fileName));
+   } catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){}
+  }
+  foreach(var p in paths)if(File.Exists(p))return p;
+  return "";
+ }
+}
+
+
 internal static class Setup {
  static readonly string[] Keys={"FF14_BLENDER","FF14_TEXTOOLS","FF14_XIVPY_ROOT","FF14_NEOS_REF","FF14_FLAT_CALIBRATION","FF14_RUE_REF"};
  static readonly string[] Labels={"Blender 程序", "TexTools 控制台", "XIV Instant Edit 脚本目录", "NeoS 脚型（自动平足／袜鞋适配）", "已验证平足校准目录（可选）","Rue 工程脚型（可选）"};
@@ -271,6 +308,8 @@ internal static class Setup {
   if(File.Exists(FileName))foreach(string row in File.ReadAllLines(FileName,Encoding.UTF8)){
    int t=row.IndexOf('=');if(t>0&&Array.IndexOf(Keys,row.Substring(0,t))>=0)vals[row.Substring(0,t)]=row.Substring(t+1);
   }
+  if(!File.Exists(Read(vals,Keys[0]))){var b=ToolPaths.FindInstalled("blender.exe","Blender Foundation");if(b.Length>0)vals[Keys[0]]=b;}
+  if(!File.Exists(Read(vals,Keys[1]))){var t=ToolPaths.FindInstalled("ConsoleTools.exe","TexTools");if(t.Length>0)vals[Keys[1]]=t;}
   return vals;
  }
  static string Read(Dictionary<string,string> d,string k){string p;return d.TryGetValue(k,out p)?p:"";}
@@ -282,9 +321,9 @@ internal static class Setup {
   }
   throw new IOException("没找到 Blender 附带的 Python。请选 Blender 安装目录下的 blender.exe，不是快捷方式。");
  }
- internal static Dictionary<string,string> Resolved(){
+ internal static Dictionary<string,string> Resolved(bool requireTexTools){
   var d=Values();Python(d);
-  if(!File.Exists(Read(d,Keys[1])))throw new IOException("请在「配套软件设置」选择已配置好游戏路径的 ConsoleTools.exe。");
+  if(requireTexTools&&!File.Exists(Read(d,Keys[1])))throw new IOException("请在「配套软件设置」选择已配置好游戏路径的 ConsoleTools.exe。");
   return d;
  }
  internal static void Edit(IWin32Window parent){
@@ -321,7 +360,7 @@ internal static class Setup {
       Directory.CreateDirectory(cache);
       var target=Path.Combine(cache,(isRue?"Rue-":"NeoS-")+Guid.NewGuid().ToString("N")+".npz");
       extract.Enabled=rueExtract.Enabled=save.Enabled=false;
-      string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,isRue?"extract_rue_reference.py":"extract_reference.py");
+      string script=Path.Combine(ToolPaths.Components(),isRue?"extract_rue_reference.py":"extract_reference.py");
       Func<string,string> q=x=>"\""+x+"\"";
       var psi=new ProcessStartInfo(local,"-b --factory-startup --disable-autoexec "+q(src.FileName)+" --python-exit-code 1 --python "+q(script)+" -- "+q(target)){
        UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,

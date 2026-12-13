@@ -76,7 +76,7 @@ def main():
     calibrated_reorder=bool(a.reverse_profile and "heel" in steps and "knee" in steps)
     chosen=[s for s in (("texture","flat","heel","knee") if calibrated_reorder else ORDER) if s in steps]
     for s in chosen:file(HERE/SCRIPT[s],LABEL[s]+"脚本")
-    file(TT,"TexTools")
+    if any(s in chosen for s in ("knee","texture")):file(TT,"TexTools（修膝窝／母模重做）")
     if any(s in chosen for s in ("texture","flat","heel")):file(BLENDER,"Blender")
     if "texture" in chosen:file(a.mother,"母模")
     if "heel" in chosen:

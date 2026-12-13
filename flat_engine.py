@@ -372,12 +372,27 @@ def inspect_shoe_routes(z, meta, ix):
             scan(c,gi,ci,"container")
     return routes, asset
 
+def swapped_shoe_paths(meta):
+    blocked=set()
+    for opt in containers(meta):
+        swaps=opt.get("FileSwaps",{})
+        require(isinstance(swaps,dict),"资源交换清单格式异常")
+        for game in swaps:
+            game=norm(game)
+            if SHOE_PATH.fullmatch(game):blocked.add(game)
+    return blocked
+
 def effective_shoes(meta,routes):
     """Follow an unconditional base plus one independent single-choice overlay; never infer from labels."""
     bygame={}
     for r in routes:bygame.setdefault(r["game"],[]).append(r)
     out=[]
+    swapped=swapped_shoe_paths(meta)
     for game,rr in bygame.items():
+        if game in swapped:
+            for r in rr:
+                if r["kind"]=="option":out.append(dict(r,route_error="有资源交换也控制同一鞋槽，暂不自动追加"))
+            continue
         bases=[]; choices={}; bad=False
         for r in rr:
             gi,oi=r["group_index"],r["option_index"]
@@ -484,6 +499,7 @@ def resolve_calibrated(z, meta, ix, profile):
         needhash=v.get("source_sha256")
         require(SHOE_PATH.fullmatch(game) and isinstance(needhash,str) and re.fullmatch(r"[0-9a-f]{64}",needhash),
                 "平足校准必须声明实际鞋槽路径及模型 SHA-256")
+        require(game not in swapped_shoe_paths(meta),"有资源交换也控制这个鞋槽，不能安全追加平足")
         proof=v.get("inherited_option_asset")
         hits=[]
         if proof is None:

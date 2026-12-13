@@ -61,11 +61,13 @@ def identify(z,meta,digest,temp):
         mapped={k:v for k,v in mapped.items() if not k[1].casefold().startswith("hosiery_profile_addon/")}
     k.require(mapped,'没找到支持的 c0201 鞋槽模型。本工具没有尝试改其他槽位。')
     k.require(len(mapped)<=32,'鞋槽变体过多，请先为这个包准备专用配置。')
-    candidates=[]; missing=set(); names=set(z.namelist()); cache={}
+    candidates=[]; missing=set(); names=manifests.index(z); cache={}
     for index,((game,entry,ident),labels) in enumerate(sorted(mapped.items())):
-        if entry not in names:
+        key=manifests.norm(entry)
+        if key not in names or names[key].is_dir():
             raise ValueError(f'原包引用缺失：{entry}')
-        info=z.getinfo(entry)
+        info=names[key]
+        entry=info.filename
         k.require(info.file_size<=40*1024*1024,'独立鞋槽模型过大，无法安全自动检查')
         mdl=temp/f'scan_{index}.mdl'; db=mdl.with_suffix('.db'); mdl.write_bytes(z.read(entry))
         print(f'检查鞋槽 {index+1}/{len(mapped)}：{", ".join(sorted(labels))}',flush=True)

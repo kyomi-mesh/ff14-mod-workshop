@@ -162,11 +162,12 @@ def main():
             names=set(z.namelist());require(len(names)==len(z.infolist()),'源 ZIP 有重名')
             header=json.loads(z.read('meta.json'))
             meta=manifests.read_meta(z,manifests.index(z))
-            paths={v.replace('\\','/') for o in manifests.containers(meta) for v in o.get('Files',{}).values()}
-            require(paths<=names,'源包引用不完整')
+            ix=manifests.index(z)
+            paths={manifests.norm(v) for o in manifests.containers(meta) for v in o.get('Files',{}).values()}
+            manifests.references(meta,ix)
             for i,t in enumerate(targets):
-                ent=t['entry']; mesh=int(t['mesh'])
-                require(ent in paths and ent.endswith('_sho.mdl'),'未匹配到实际鞋槽选项')
+                key=manifests.norm(t['entry']); mesh=int(t['mesh']); ent=ix[key].filename
+                require(key in paths and key.endswith('_sho.mdl'),'未匹配到实际鞋槽选项')
                 before=tmp/f'{i}_before.mdl'; after=tmp/f'{i}_after.mdl'
                 bdb=before.with_suffix('.db'); adb=after.with_suffix('.db')
                 raw=z.read(ent)
