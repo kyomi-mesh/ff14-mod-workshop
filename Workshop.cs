@@ -38,7 +38,7 @@ internal sealed class Workshop : Form {
  public Workshop():this(SystemLayoutScale()){}
  internal Workshop(float scale) {
   layoutScale=scale;
-  Text="FF14 二次加工台 · NeoS／Rue 自动平足测试"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+  Text="FF14 二次加工台 · v0.2.0"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
   MinimumSize=new Size(Math.Min(D(690),work.Width),Math.Min(D(500),work.Height));
   Size=new Size(Math.Min(D(920),work.Width),Math.Min(D(805),work.Height));
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);

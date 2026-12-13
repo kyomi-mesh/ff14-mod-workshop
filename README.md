@@ -2,9 +2,9 @@
 
 ## 下载 Windows 版
 
-- **[v0.2.0-beta.5 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.5/FF14-Mod-Workshop-Windows-v0.2.0-beta.5.zip)**：主界面直接选 NeoS／Rue 工程素体，选一次自动记住；自动沿用上次输出目录。窗口随系统 DPI 调整，小窗口可滚动。默认普通启动，权限受限时可从界面选择「管理员启动」。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.5)
+- **[v0.2.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0/FF14-Mod-Workshop-Windows-v0.2.0.zip)**：主界面直接选 NeoS／Rue 工程素体，选一次自动记住；自动沿用上次输出目录。窗口随系统 DPI 调整，小窗口可滚动。默认普通启动，权限受限时可从界面选择「管理员启动」。[发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0)
 
-**[v0.1.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
+**[旧版 v0.1.0（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
 
 全部解压，保留 EXE 旁的程序组件文件夹，然后双击 `FF14二次加工台.exe`。不需要自己编译，但仍需按使用说明配置依赖。GitHub 的 **Code → Download ZIP** 和 Releases 的 **Source code** 都是源码，不含 EXE。
 
@@ -12,8 +12,10 @@
 
 - **修膝窝**：给脚槽丝袜局部留出余量，默认 1.0 mm；同一模型里多个已确认的袜样可以合并修。
 - **追加平足**：按实际鞋槽路径与脚型匹配，用 NeoS／Rue 配对参照自动追加；缺参照、匹配有歧义或鞋袜不能独立分离会报告原因。可读取内嵌选项或独立 JSON 选项（PMP v3／v4）；真实 Rue 尚未实测。
-- **平足丝袜配高跟鞋**：将 A 包的平足袜适配到 B 包的高跟鞋，再生成保留 B 原选项的新包。两边必须使用同一工程素体，且袜子须在脚槽单独建模。NeoS 已验证；Rue 未实测，不可混用参照。
+- **平足丝袜配高跟鞋**：将 A 包的平足袜适配到 B 包的高跟鞋，再生成保留 B 原选项的新包。两边必须使用同一工程素体，且袜子须在脚槽单独建模。NeoS 已验证；本版的 Rue 支持仅针对高跟转平足，不支持 Rue 的 A → B 自动配鞋，不可混用参照。
 - **用原贴图＋母模重做**：生成 Blender 预览和贴图，不直接输出整袜 PMP。
+
+[完整更新记录](CHANGELOG.md)
 
 ## 使用
 
