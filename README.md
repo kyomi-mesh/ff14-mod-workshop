@@ -2,7 +2,7 @@
 
 ## 下载 Windows 版
 
-- **[v0.2.0-beta.4 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.4/FF14-Mod-Workshop-Windows-v0.2.0-beta.4.zip)**：直接选择 NeoS／Rue 工程素体、按鞋槽和脚型匹配自动追加平足、开始按钮置顶。默认普通启动，权限受限时可从界面选择「管理员启动」。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.4)
+- **[v0.2.0-beta.5 测试 ZIP](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0-beta.5/FF14-Mod-Workshop-Windows-v0.2.0-beta.5.zip)**：主界面直接选 NeoS／Rue 工程素体，选一次自动记住；自动沿用上次输出目录。窗口随系统 DPI 调整，小窗口可滚动。默认普通启动，权限受限时可从界面选择「管理员启动」。[测试版说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0-beta.5)
 
 **[v0.1.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
 
