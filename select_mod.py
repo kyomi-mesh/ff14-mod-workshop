@@ -95,26 +95,40 @@ def identify(z,meta,digest,temp):
 
 def choose_targets(candidates,missing):
     k.require(candidates,'没有找到受双膝骨影响、可安全处理的鞋槽袜网格。没写任何文件。')
-    grouped=defaultdict(list)
-    for i,(t,label,confirmed,detail) in enumerate(candidates,1):
-        grouped[t['entry']].append((i,confirmed))
-    if not missing and all(sum(flag for _,flag in v)==1 for v in grouped.values()):
-        return [t for t,_,yes,_ in candidates if yes]
+    if not missing and all(yes for _,_,yes,_ in candidates):
+        print(f'已确认 {len(candidates)} 个独立袜网格，将按模型合并修复，不需要手输编号。',flush=True)
+        return [t for t,_,_,_ in candidates]
     if missing:
         print(f'有 {len(missing)} 个鞋槽变体未找到支持的袜网格，不会修改它们。')
-    print('有网格无法仅靠包内信息确认。请只勾选你认得的袜子，不确定就直接退出。')
+    print('有未确认的袜网格，只选择确定的项目。')
     for i,(t,label,confirmed,detail) in enumerate(candidates,1):
         print(f'{i}. {label} | {detail}'+(' | 袜子开关已对应' if confirmed else ' | 需人工确认'))
-    print('请输入袜网格编号（逗号分隔），空白提交取消。',flush=True)
-    ans=input().strip().replace('，',',')
-    if not ans:return []
-    require_digits=all(x.strip().isdigit() for x in ans.split(','))
-    k.require(require_digits,'只能输入列表编号，没修改任何文件。')
-    ix={int(x.strip()) for x in ans.split(',')}
-    k.require(all(1<=i<=len(candidates) for i in ix),'编号超出范围')
-    targets=[candidates[i-1][0] for i in sorted(ix)]
-    k.require(len({t['entry'] for t in targets})==len(targets),'一个鞋槽模型只允许选一个明确的袜网格；不确定时请退出。')
-    return targets
+    for _ in range(3):
+        print('请输入袜网格编号（例如 1,2,3 或 1-3；空白取消）。',flush=True)
+        try:ans=input().strip()
+        except EOFError:ans=""
+        if not ans:return []
+        try:
+            ix=parse_numbers(ans,len(candidates))
+        except ValueError as e:
+            print("输入无效："+str(e)+"。请重输。",flush=True)
+            continue
+        return [candidates[i-1][0] for i in ix]
+    k.require(False,'编号输入多次无效；未修改任何文件。')
+
+
+def parse_numbers(text,count):
+    items=re.split(r"[\s,，、;；]+",re.sub(r"\s*[-–—－]\s*","-",text.strip()))
+    out=set()
+    for item in items:
+        x=re.fullmatch(r"([0-9]+)(?:-([0-9]+))?",item)
+        if not x:raise ValueError("只填清单编号或范围，不带其他文字")
+        a=int(x[1]);b=int(x[2] or x[1])
+        if not 1<=a<=b<=count:raise ValueError("编号超出清单范围")
+        out.update(range(a,b+1))
+    return sorted(out)
+
+
 
 def output_for(src):
     for i in range(1,1000):

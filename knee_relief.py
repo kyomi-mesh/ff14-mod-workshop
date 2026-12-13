@@ -134,6 +134,35 @@ def verify(a,b,edits):
             require(a.execute(f'select * from {t}').fetchall()==b.execute(f'select * from {t}').fetchall(),
                     t+' 回读不一致')
 
+def group_targets(targets):
+    require(isinstance(targets,list) and targets,'没有要修复的袜网格')
+    grouped={}
+    slots=set()
+    for t in targets:
+        entry=manifests.norm(t['entry']); mesh=int(t['mesh'])
+        game=manifests.norm(t['game_path'])
+        require(mesh>=0 and (entry,mesh) not in slots,'目标网格重复或无效')
+        slots.add((entry,mesh))
+        bundle=grouped.setdefault(entry,{"game":game,"targets":[]})
+        require(game==bundle["game"],"同一个模型被不同的游戏鞋槽共用，不能安全合并")
+        bundle["targets"].append(t)
+    return grouped
+
+
+def combined_edits(con,targets,mm):
+    edits={};stats=[]
+    for t in targets:
+        mesh=int(t['mesh'])
+        material=con.execute('select a.name from meshes m join materials a using(material_id) where m.mesh=?',(mesh,)).fetchone()
+        require(material and material[0].lstrip('/').removesuffix('.mtrl')==t['material'],'目标网格材质不匹配')
+        require(not con.execute('select 1 from shape_vertices where mesh=? limit 1',(mesh,)).fetchone(),'目标带形态记录，需另行处理')
+        delta,stat=morph(con,mesh,mm,t)
+        require(not edits.keys() & delta.keys(),'同一个顶点被多次编辑')
+        edits.update(delta)
+        stats.append(dict(mesh=mesh,**stat))
+    return edits,stats
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('source',type=Path,help='源 PMP，永不覆盖')
@@ -149,7 +178,7 @@ def main():
     require(src.suffix.lower()==dst.suffix.lower()=='.pmp' and dst!=src and not dst.exists() and not report.exists(),'必须指定未存在的新 PMP')
     cfg=json.loads(a.profile.read_text(encoding='utf-8-sig'))
     require(cfg.get('axes')=='X-left/Y-up/Z-forward; meters','必须确认 TexTools 坐标与单位')
-    targets=cfg['targets']; require(targets and len({t['entry'] for t in targets})==len(targets),'目标为空或重复')
+    grouped=group_targets(cfg['targets'])
     digest=sha(src)
     require(cfg.get('source_sha256',digest)==digest,'源包与配置核验值不符')
     dst.parent.mkdir(parents=True,exist_ok=True)
@@ -165,9 +194,9 @@ def main():
             ix=manifests.index(z)
             paths={manifests.norm(v) for o in manifests.containers(meta) for v in o.get('Files',{}).values()}
             manifests.references(meta,ix)
-            for i,t in enumerate(targets):
-                key=manifests.norm(t['entry']); mesh=int(t['mesh']); ent=ix[key].filename
+            for i,(key,job) in enumerate(grouped.items()):
                 require(key in paths and key.endswith('_sho.mdl'),'未匹配到实际鞋槽选项')
+                ent=ix[key].filename; game=job['game']
                 before=tmp/f'{i}_before.mdl'; after=tmp/f'{i}_after.mdl'
                 bdb=before.with_suffix('.db'); adb=after.with_suffix('.db')
                 raw=z.read(ent)
@@ -176,24 +205,21 @@ def main():
                     root=a.profile.resolve(strict=True).parent
                     cand=(root/cached["db"]).resolve(strict=True)
                     require(cand.parent==root and cand.suffix==".db" and hashlib.sha256(raw).hexdigest()==cached["mdl_sha256"] and
-                         sha(cand)==cached["db_sha256"] and cached["game_path"]==t["game_path"],"预检数据库与源模型不匹配")
+                         sha(cand)==cached["db_sha256"] and manifests.norm(cached["game_path"])==game,"预检数据库与源模型不匹配")
                     bdb=cand
                     print("复用预检模型："+ent,flush=True)
                 else:
-                    before.write_bytes(raw); unwrap(tool,before,bdb,t['game_path'])
+                    before.write_bytes(raw); unwrap(tool,before,bdb,game)
                 with closing(open_db(bdb)) as c:
-                    material=c.execute('select a.name from meshes m join materials a using(material_id) where m.mesh=?',(mesh,)).fetchone()
-                    require(material and material[0].lstrip('/').removesuffix('.mtrl')==t['material'],'目标网格材质不匹配')
-                    require(not c.execute('select 1 from shape_vertices where mesh=? limit 1',(mesh,)).fetchone(),'目标带形态记录，需另行处理')
-                    edits,stat=morph(c,mesh,a.mm,t)
-                    after.write_bytes(patch(raw,edits));unwrap(tool,after,adb,t['game_path'])
+                    edits,stats=combined_edits(c,job['targets'],a.mm)
+                    after.write_bytes(patch(raw,edits));unwrap(tool,after,adb,game)
                     with closing(open_db(adb)) as v:verify(c,v,edits)
                 replacements[ent]=after.read_bytes()
                 if a.work:
                     import shutil
                     shutil.copyfile(bdb,wp/f'{i}_before.db');shutil.copyfile(adb,wp/f'{i}_after.db')
-                notes.append({'entry':ent,**stat})
-                print(ent,stat,flush=True)
+                notes.extend({'entry':ent,**stat} for stat in stats)
+                print(ent,stats,flush=True)
             if cfg.get('test_name'):
                 header['Name']=cfg['test_name']
                 if 'Identifier' in header or 'Groups' in header:header['Identifier']=str(uuid.uuid4())
