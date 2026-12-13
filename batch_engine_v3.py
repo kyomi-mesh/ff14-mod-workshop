@@ -1,5 +1,6 @@
 """FF14 Workshop v2: one selection, one publish directory, at most one final compressed PMP."""
-import argparse, copy, hashlib, json, os, shutil, subprocess, sys, tempfile, zipfile
+import argparse, copy, hashlib, json, os, shutil, subprocess, sys, tempfile, uuid, zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
@@ -40,6 +41,27 @@ def bundle(src,dst,base):
             for path in c.get("Files",{}).values():
                 need(path.replace("\\","/").casefold() in names,"成品引用找不到："+path)
 
+@contextmanager
+def staging_directory(parent):
+    parent=parent.resolve(strict=True)
+    if os.name!="nt":
+        with tempfile.TemporaryDirectory(prefix=".ff14_staging_",dir=parent) as temp:
+            yield Path(temp)
+        return
+    # Python 3.13's TemporaryDirectory uses 0700, which sets a protected Windows DACL.
+    # The selected parent is already the requested publication scope. Let normal
+    # Windows inheritance apply so a renamed result retains the same access.
+    child=parent/(".ff14_staging_"+uuid.uuid4().hex)
+    os.mkdir(child,mode=0o777)
+    try:
+        yield child
+    finally:
+        if child.exists():
+            if child.resolve()!=child or child.parent!=parent or child.is_symlink() or child.is_junction():
+                raise OSError("临时目录已被替换，未自动清理。")
+            shutil.rmtree(child)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("source",type=Path);p.add_argument("output",type=Path)
@@ -74,7 +96,7 @@ def main():
     initial=sha(src)
     env=dict(os.environ,PYTHONUTF8="1",PYTHONUNBUFFERED="1",PYTHONDONTWRITEBYTECODE="1",FF14_BATCH_STAGE="1")
     reports=[]
-    with tempfile.TemporaryDirectory(prefix=".ff14_staging_",dir=dest.parent) as temp:
+    with staging_directory(dest.parent) as temp:
         temp=Path(temp); pub=temp/"result";pub.mkdir()
         last=src
         for n,s in enumerate(chosen,1):
