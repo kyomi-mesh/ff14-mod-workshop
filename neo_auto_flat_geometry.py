@@ -244,7 +244,7 @@ def imc_mask(meta,game):
     for g in meta["Groups"]:
         id=g.get("Identifier")
         if g.get("Type")!="Imc" or not isinstance(id,dict) or id.get("PrimaryId")!=eid or id.get("EquipSlot")!="Feet":continue
-        for o in g["Options"]:
+        for o in g.get("Options",[]):
             bit=o.get("AttributeMask")
             if type(bit) is int and 0<bit<1024 and bit&(bit-1)==0:bits|=bit
     return bits

@@ -65,14 +65,12 @@ def eq(cond,sel):
  check(cond["Type"]=="Setting","原包用了暂不支持的条件类型："+str(cond.get("Type")))
  return cond["Setting"] in sel
 
-def package(z):
+def package(z,side=None):
  """Unify the two layouts in memory only. Never write v4 conditions to v3."""
  ix=pack.index(z)
- meta,split_keys=pack.manifest_files(z,ix)
- split="Groups" not in pack.json_bytes(z.read(ix["meta.json"]))
- check(not (not split and "default_mod.json" in ix),"同一包同时含有内嵌及分离选项，无法判定以哪一份为准")
- check(all(isinstance(g,dict) and isinstance(g.get("Options",[]),list)
-           and isinstance(g.get("Containers",[]),list) for g in meta["Groups"]),"选项清单结构不完整")
+ meta,split_keys=pack.manifest_files(z,ix,side=side)
+ # A v4 package with no Groups is not a v3 default-only package.
+ split=bool(split_keys) or "default_mod.json" in ix
  for c in pack.containers(meta):
   paths=[pack.norm(k) for k in pack.files(c)]
   check(len(paths)==len(set(paths)),"同一选项存在重复资源映射（大小写或斜杠不同）")
@@ -86,6 +84,7 @@ def route(meta,choices):
   value=choices.get(gi,choices.get(g.get("Name"),g.get("DefaultSettings",0)))
   check(type(value) is int and value>=0,"选项值无效")
   if g.get("Type")=="Single":
+   if not opts and value==0:continue
    check(value<len(opts),"原包单选组的默认编号超出范围")
    hits=[value]
   elif g.get("Type") in ("Multi","Imc"):
@@ -109,9 +108,9 @@ def resolve(meta,choices):
  return route(meta,choices)[1]
 
 def updates(z,original,meta):
- before,split,keys=package(z)
+ before,split,keys=package(z,"B")
  check(before==original,"生成前 B 清单发生变化")
- if not split:return {"meta.json":meta}
+ if not split:return {"meta.json":pack.embedded_header(z,pack.index(z),meta)}
  check(meta["DefaultData"]==before["DefaultData"] and len(meta["Groups"]) in (len(keys),len(keys)+1),
        "无法以原分文件布局保存本次配对")
  out={"meta.json":{k:v for k,v in meta.items() if k not in ("Groups","DefaultData")}}
@@ -229,7 +228,7 @@ def write_package(src,donor,out,profile=None):
   work=Path(tmp)
   pending=work/"package.pending"
   with Z(src) as bz,Z(donor) as sz:
-   original,_,_=package(bz)
+   original,_,_=package(bz,"B")
    original_names={g.get("Name","") for g in original["Groups"]}
    if profile:
     import reverse_profile
@@ -255,7 +254,7 @@ def write_package(src,donor,out,profile=None):
     check(all(e.CRC==z.getinfo(e.filename).CRC and e.file_size==z.getinfo(e.filename).file_size
               for e in bz.infolist() if e.is_dir() or pack.norm(e.filename) not in changed),"Original asset changed.")
     check(all(z.read(n)==p.read_bytes() for n,p in models.items()),"Output MDL differs from stage asset.")
-    check(package(z)[0]==meta,"成品选项清单回读不一致")
+    check(package(z,"output")[0]==meta,"成品选项清单回读不一致")
     pack.references(meta,pack.index(z))
     check((not staged or all(e.compress_type==ZIP_STORED for e in z.infolist())),
           "Invalid ZIP metadata or intermediate compression.")

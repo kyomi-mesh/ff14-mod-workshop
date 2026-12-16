@@ -123,7 +123,7 @@ def classify(m,side,skin,tree,meta,game):
   ident=g.get("Identifier")
   if (g.get("Type")=="Imc" and isinstance(ident,dict) and ident.get("PrimaryId")==int(pack.SHOE_PATH.fullmatch(game)[1])
       and ident.get("EquipSlot")=="Feet"):
-   for opt in g["Options"]:
+   for opt in g.get("Options",[]):
     if re.search("裆|襠|gusset",str(opt.get("Name","")),re.I):
      for j in range(10):
       if opt.get("AttributeMask")==1<<j:hidebits.add("atr_sv_"+chr(j+97))
@@ -217,7 +217,7 @@ def source_styles(z,meta,selected,files,mats,game,entry,members):
  return result
 
 def model_candidates(z,side):
- meta,split,_=core.package(z);members=M.lookup_members(z)
+ meta,split,_=core.package(z,side);members=M.lookup_members(z)
  found=[]; failures=[]; cache={}
  claimed={pack.norm(k) for v in M.base_maps(meta) for k in v}
  for game,gi,oi,selected,pairs,files,label,error in routes(meta,side):

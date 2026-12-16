@@ -50,7 +50,7 @@ def addon(bz,sz,work,C,core):
  m.EQUIPMENT="chara/equipment/"+equip; m.PACKAGE_PREFIX="hosiery_profile_addon"
  label=C.get("label","追加袜子"); need(isinstance(label,str) and 1<=len(label)<=20,"Invalid addition name.")
  shoe=label+"鞋子"; style=label+"材质"; gusset="隐藏"+label+"选定部件"
- original,split,_=core.package(bz); src,_,_=core.package(sz)
+ original,split,_=core.package(bz,"B"); src,_,_=core.package(sz,"A")
  groups=original["Groups"]
  need(not any(g.get("Name","") in {label,shoe,style,gusset} or g.get("Name","").startswith(label+"内部：") for g in groups)
       and not any(n.startswith(m.PACKAGE_PREFIX+"/") for n in bm),"B 已有同一项追加，请改用未经配鞋的原包。")

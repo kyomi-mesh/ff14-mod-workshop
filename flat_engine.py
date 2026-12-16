@@ -96,42 +96,108 @@ def index(z):
     return result
 
 
-def manifest_files(z, ix):
+def manifest_files(z, ix, *, side=None):
+    """Normalize empty optional PMP fields in memory, never guess a resource.
+
+    Penumbra v4 omits empty DefaultData and Groups independently. v3 migrates
+    numbered group files even if its default_mod.json does not exist. An
+    explicit wrong type or conflicting layouts are not an empty collection.
+    """
+    # Penumbra migrates root group_*.json files, including blank author
+    # labels (group_001_.json). Never silently drop a non-numbered group.
+    group_files=[k for k in ix if "/" not in k and k.startswith("group_") and k.endswith(".json")]
+    names=[]
+    for k in group_files:
+        m=re.fullmatch(r"group_([0-9]+)(?:_[^/]*)?\.json",k)
+        if m:names.append((m[1],k))
+    separate="default_mod.json" in ix
+    header={}
+
+    def check(ok,code,why):
+        if ok:return
+        # Fixed labels/types only. Never copy a path, author, option or JSON value.
+        def kind(field):
+            if field not in header:return "missing"
+            val=header[field]
+            if val is None:return "null"
+            return {list:"array",dict:"object",str:"string",bool:"boolean"}.get(type(val),"number")
+        version=header.get("FileVersion")
+        label=side if side in ("A","B","output") else "input"
+        report=dict(side=label,code=code,v=version if type(version) is int and version in (3,4) else None,
+                    Groups=kind("Groups"),DefaultData=kind("DefaultData"),
+                    split_groups=len(group_files),split_default=separate)
+        prefix={"A":"A 袜源包","B":"B 高跟包","output":"成品","input":"输入包"}[label]
+        raise InputError(prefix+"："+why+"。PMP_JSON="+json.dumps(report,separators=(",",":")))
+
     def read(name):
         ent=ix.get(name)
-        require(ent is not None and ent.file_size<=MAX_META,
-                "缺少选项清单或文件过大："+name)
-        obj=json_bytes(z.read(ent))
-        require(isinstance(obj,dict),"选项清单不是对象："+name)
+        check(ent is not None and not ent.is_dir() and 0<ent.file_size<=MAX_META,
+              "meta_size","缺少选项清单、文件为空或超过 4 MiB")
+        try:
+            obj=json_bytes(z.read(ent))
+        except (ValueError,RecursionError,BadZipFile):
+            check(False,"meta_decode","选项清单读取失败，请检查 JSON 格式、重复键及压缩包")
+        check(isinstance(obj,dict),"meta_type","选项清单不是 JSON 对象")
         return obj
+
     header=read("meta.json")
-    require(header.get("FileVersion") in (3,4),"暂不支持这个 PMP 版本")
-    if "Groups" in header or "DefaultData" in header:
-        require(isinstance(header.get("Groups"),list) and isinstance(header.get("DefaultData"),dict),
-                "内嵌选项清单不完整")
-        return header, []
-    names=[]
-    for k in ix:
-        m=re.fullmatch(r"group_(\d+)(?:_[^/]+)?\.json",k)
-        if m:names.append((int(m[1]),k))
-    names.sort()
-    require((names or "default_mod.json" in ix) and len({n for n,_ in names})==len(names),"没有可唯一排列的分文件选项清单")
-    keys=[k for _,k in names]
-    return dict(header,DefaultData=read("default_mod.json"),Groups=[read(k) for k in keys]),keys
+    version=header.get("FileVersion")
+    check(type(version) is int and version in (3,4),"version","暂不支持这个 PMP 版本")
+    check(not any(k.casefold() in ("groups","defaultdata") and k not in ("Groups","DefaultData")
+                  for k in header),"field_case","选项清单字段大小写异常，不能推断资源")
+    embedded="Groups" in header or "DefaultData" in header
+    if embedded or version==4:
+        check(not (group_files or separate),"mixed_layout","内嵌格式与分文件清单冲突，不能确定生效资源")
+        groups=header.get("Groups")
+        default=header.get("DefaultData")
+        check(isinstance(groups,list) or (version==4 and groups is None),
+              "groups_type","Groups 应是选项组数组")
+        check(isinstance(default,dict) or (version==4 and default is None),
+              "default_type","DefaultData 应是默认资源对象")
+        meta=dict(header,Groups=[] if groups is None else groups,
+                  DefaultData={} if default is None else default)
+        keys=[]
+    else:
+        check(len(names)==len(group_files),"group_number","无法按编号确定分文件选项组的顺序")
+        check(names or separate,"split_missing","没有找到分文件选项或默认资源")
+        check(all(len(s)<=10 for s,_ in names),"group_number","选项组编号过长")
+        names=sorted((int(s),k) for s,k in names)
+        check(len({n for n,_ in names})==len(names),"group_number","有重复的分文件选项组编号")
+        keys=[k for _,k in names]
+        meta=dict(header,DefaultData=read("default_mod.json") if separate else {},
+                  Groups=[read(k) for k in keys])
+
+    check(all(isinstance(g,dict) and isinstance(g.get("Options",[]),list)
+              and isinstance(g.get("Containers",[]),list) for g in meta["Groups"]),
+          "group_structure","选项组、Options 或 Containers 的结构不正确")
+    for c in containers(meta):
+        check(isinstance(c,dict),"container_type","选项或资源容器不是对象")
+        for field in ("Files","FileSwaps"):
+            if field in c and c[field] is None:c[field]={}
+            check(isinstance(c.get(field,{}),dict),"mapping_type",field+" 不是资源映射表")
+    return meta,keys
 
 
 def read_meta(z, ix):
-    m,_=manifest_files(z,ix)
-    require(all(isinstance(g,dict) and isinstance(g.get("Options",[]),list) and isinstance(g.get("Containers",[]),list)
-                for g in m["Groups"]), "PMP 选项结构不完整")
-    return m
+    return manifest_files(z,ix)[0]
+
+
+def embedded_header(z,ix,after):
+    """Preserve omitted and explicit-null empty fields in the generated header."""
+    raw=json_bytes(z.read(ix["meta.json"]))
+    saved=dict(after)
+    for key in ("Groups","DefaultData"):
+        if not after[key] and raw.get(key) is None:
+            if key in raw:saved[key]=None
+            else:saved.pop(key,None)
+    return saved
 
 
 def manifest_updates(z, ix, before, after):
     _,keys=manifest_files(z,ix)
     if not keys:
         require("default_mod.json" not in ix,"分文件包中没有可修改的现有选项组")
-        return {"meta.json":after}
+        return {"meta.json":embedded_header(z,ix,after)}
     require(before["DefaultData"]==after["DefaultData"] and len(keys)==len(after["Groups"]),
             "分文件格式仅允许修改现有选项组")
     header={k:v for k,v in after.items() if k not in ("Groups","DefaultData")}
