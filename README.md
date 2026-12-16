@@ -2,7 +2,8 @@
 
 ## 下载 Windows 版
 
-- [v0.2.1 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.1/FF14-Mod-Workshop-Windows-v0.2.1.zip)：设置入口与首次配置修复。[更新说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.1)
+- **[v0.2.2 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.2/FF14-Mod-Workshop-Windows-v0.2.2.zip)**：修复 v0.2.1 在 Windows 上打开配套软件设置或选择工程素体时的异常。请下载本版，已有配置会保留。[更新说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.2)
+- [v0.2.1 旧版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.1/FF14-Mod-Workshop-Windows-v0.2.1.zip)：设置入口与首次配置修复。[更新说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.1)
 
 - **[v0.2.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0/FF14-Mod-Workshop-Windows-v0.2.0.zip)**：主界面直接选 NeoS／Rue 工程素体，选一次自动记住；自动沿用上次输出目录。窗口随系统 DPI 调整，小窗口可滚动。默认普通启动，权限受限时可从界面选择「管理员启动」。[发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0)
 

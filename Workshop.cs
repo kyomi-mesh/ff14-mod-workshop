@@ -38,7 +38,7 @@ internal sealed class Workshop : Form {
  public Workshop():this(SystemLayoutScale()){}
  internal Workshop(float scale) {
   layoutScale=scale;
-  Text="FF14 二次加工台 · v0.2.1"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+  Text="FF14 二次加工台 · v0.2.2"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
   MinimumSize=new Size(Math.Min(D(690),work.Width),Math.Min(D(500),work.Height));
   Size=new Size(Math.Min(D(920),work.Width),Math.Min(D(805),work.Height));
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);
@@ -340,8 +340,12 @@ internal sealed class Workshop : Form {
     &&tip.Text.Contains("丝袜单独做在脚槽")&&tip.Text.Contains("A、B 不改")));
  }
  [STAThread] static int Main(string[] args) {
+  if(args.Length==1&&args[0]=="--selfcheck-discovery"){
+   return ToolPaths.CheckDiscovery()?0:3;
+  }
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   if(args.Length==1&&args[0]=="--selfcheck"){
+   if(!ToolPaths.CheckDiscovery())return 3;
    foreach(float scale in new[]{1f,1.5f,2f})using(var check=new Workshop(scale)){
     check.Show();Application.DoEvents();
     if(!check.CheckLayout(false)||!check.CheckLayout(true))return 2;
@@ -366,6 +370,29 @@ internal static class ToolPaths {
   var packed=Path.Combine(app,"程序组件");
   return Directory.Exists(packed)?packed:app;
  }
+ internal static bool CheckDiscovery() {
+  const string product="Blender Foundation", probe="blender.exe";
+  string pf=Environment.GetEnvironmentVariable("ProgramFiles");
+  string pf64=Environment.GetEnvironmentVariable("ProgramW6432");
+  string temp=Path.Combine(Path.GetTempPath(),"ff14_workshop_discovery_"+Guid.NewGuid().ToString("N"));
+  string folder=Path.Combine(temp,product);
+  string older=Path.Combine(folder,"Blender 4.3"), newer=Path.Combine(folder,"Blender 5.0");
+  Directory.CreateDirectory(temp);
+  try {
+   Directory.CreateDirectory(older);Directory.CreateDirectory(newer);
+   string oldExe=Path.Combine(older,probe), newExe=Path.Combine(newer,probe);
+   File.WriteAllText(oldExe,"");File.WriteAllText(newExe,"");
+   Environment.SetEnvironmentVariable("ProgramFiles",temp);
+   Environment.SetEnvironmentVariable("ProgramW6432",temp);
+   if(FindInstalled(probe,product)!=newExe)return false;
+   File.Delete(newExe);
+   return FindInstalled(probe,product)==oldExe;
+  } finally {
+   Environment.SetEnvironmentVariable("ProgramFiles",pf);
+   Environment.SetEnvironmentVariable("ProgramW6432",pf64);
+   Directory.Delete(temp,true);
+  }
+ }
  internal static string FindInstalled(string fileName,string productFolder) {
   var paths=new List<string>();
   try {
@@ -376,8 +403,9 @@ internal static class ToolPaths {
     paths.Add(Path.Combine(folder,fileName));
     if(Directory.Exists(folder)){
      var versions=Directory.GetDirectories(folder);
-     Array.Sort(versions,StringComparer.OrdinalIgnoreCase);Array.Reverse(versions);
-     foreach(var p in versions)paths.Add(Path.Combine(p,fileName));
+     Array.Sort(versions,StringComparer.OrdinalIgnoreCase);
+     // Descending order without a Mono-only Array.Reverse<T> overload.
+     for(int i=versions.Length-1;i>=0;i--)paths.Add(Path.Combine(versions[i],fileName));
     }
    }
   } catch(UnauthorizedAccessException){} catch(IOException){}

@@ -1,5 +1,10 @@
 # 更新记录
 
+## v0.2.2 Windows 兼容修复
+
+- 修复自动查找 Blender 和 TexTools 时误调用 Windows .NET Framework 不支持的数组方法。v0.2.1 点击「配套软件设置」或选择工程素体时可能出现的 `System.MissingMethodException` 由此引起。
+- 使用微软 .NET Framework 4.8 引用程序集构建，增加多版本程序目录的查找自检。原有配置、脚型参照及 MOD 加工逻辑不变。
+
 ## v0.2.1 界面修复
 
 - 将「配套软件设置」放到主窗口右上角，并修复底部日志和结果目录按钮的排布。
