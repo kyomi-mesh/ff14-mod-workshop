@@ -115,7 +115,7 @@ def manifest_files(z, ix):
         m=re.fullmatch(r"group_(\d+)(?:_[^/]+)?\.json",k)
         if m:names.append((int(m[1]),k))
     names.sort()
-    require(names and len({n for n,_ in names})==len(names),"没有可唯一排列的分文件选项清单")
+    require((names or "default_mod.json" in ix) and len({n for n,_ in names})==len(names),"没有可唯一排列的分文件选项清单")
     keys=[k for _,k in names]
     return dict(header,DefaultData=read("default_mod.json"),Groups=[read(k) for k in keys]),keys
 
@@ -129,7 +129,9 @@ def read_meta(z, ix):
 
 def manifest_updates(z, ix, before, after):
     _,keys=manifest_files(z,ix)
-    if not keys:return {"meta.json":after}
+    if not keys:
+        require("default_mod.json" not in ix,"分文件包中没有可修改的现有选项组")
+        return {"meta.json":after}
     require(before["DefaultData"]==after["DefaultData"] and len(keys)==len(after["Groups"]),
             "分文件格式仅允许修改现有选项组")
     header={k:v for k,v in after.items() if k not in ("Groups","DefaultData")}

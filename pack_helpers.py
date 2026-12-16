@@ -97,7 +97,10 @@ class Assets:
         prefix = f"{EQUIPMENT}/texture/yt_"
         suffix = ".tex"
         length = len(original_path) - len(prefix) - len(suffix)
-        check(8 <= length <= 64, f"纹理路径长度无法在原材质中原位替换 {original_path}")
+        if length<8:
+            prefix="chara/ws/"
+            length=len(original_path)-len(prefix)-len(suffix)
+        check(length>=8, f"纹理路径过短，无法无损重定位 {original_path}")
         original_request = tex_request(original_path, flags)
         token = hashlib.sha256(f"{family}/{original_request}".encode("ascii")).hexdigest()
         path = f"{prefix}{token[:length]}{suffix}"
@@ -113,13 +116,13 @@ class Assets:
         patched = bytearray(original)
         expected_requests = set()
         for offset, path, flags in material_textures(original):
-            original_request = tex_request(path, flags)
+            original_request = normalized(tex_request(path, flags))
             if original_request not in mapping:
                 self.native.add(original_request)
                 continue
             tex_entry = members[normalized(mapping[original_request])]
             new_path, request = self.private_texture(family, path, flags)
-            patched[offset:offset + len(path)] = new_path.encode("ascii")
+            patched[offset:offset + len(path)] = new_path.encode("ascii").ljust(len(path), b"\0")
             # 两种外观各用独立游戏路径。相同来源的纹理字节在新包内只存一份。
             identity = hashlib.sha256(normalized(tex_entry.filename).encode("utf-8")).hexdigest()[:12]
             tex_folder = "shoe" if family == "shoe" else "stockings"
@@ -133,7 +136,7 @@ class Assets:
 
         cooked = bytes(patched)
         check(len(cooked) == len(original), f"MTRL 长度变化 {source_game}")
-        actual_requests = {tex_request(path, flags) for _, path, flags in material_textures(cooked)}
+        actual_requests = {normalized(tex_request(path, flags)) for _, path, flags in material_textures(cooked)}
         check(actual_requests - self.native == expected_requests, f"重写后 MTRL 纹理引用不匹配 {source_game}")
         target_path = f"{PACKAGE_PREFIX}/{family}/mtrl/{target_game.rsplit('/', 2)[1]}/{Path(target_game).name}"
         check(target_path not in self.materials and target_game not in files, f"MTRL 路径冲突 {target_game}")

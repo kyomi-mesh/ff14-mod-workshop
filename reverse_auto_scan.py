@@ -1,230 +1,297 @@
-"""Read-only candidate recognition: two real NeoS builds → explicit verified route."""
-import hashlib,json,math,os,re,sys,zipfile
+"""Read-only auto-pairing. A label is for display, never a body or part certificate."""
+import hashlib,itertools,json,math,os,re,sys,zipfile
 from collections import defaultdict
 from pathlib import Path
 import numpy as np
-from mathutils import Vector
-from mathutils.bvhtree import BVHTree
+
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import reverse_engine as core
+import flat_engine as pack
+import foot_reference_families as families
 M=core.load_lib()
 core.m=M
-ROOT=HERE
-sys.path.insert(0,os.environ.get("FF14_XIVPY_ROOT",""))
-
 try:
- from xivpy.model import XIVModel
-except ModuleNotFoundError:
- print("FF14_AUTO_STOP: 请在配套软件设置选择含 xivpy 文件夹的 XIV Instant Edit 脚本目录。",file=sys.stderr,flush=True)
+ import neo_auto_flat_geometry as geo
+except (ModuleNotFoundError,RuntimeError) as e:
+ print("FF14_AUTO_STOP: 请在配套软件设置选择含 xivpy 文件夹的 XIV Instant Edit 脚本目录："+str(e),file=sys.stderr,flush=True)
  sys.exit(1)
-REF=Path(os.environ.get("FF14_NEOS_REF",str(ROOT/"Feet_0.0.npz")))
+REF=Path(os.environ.get("FF14_NEOS_REF",str(HERE/"Feet_0.0.npz")))
 SHO=re.compile(r"^chara/equipment/(e\d{4})/model/(c0201\1)_sho\.mdl$")
-NEO=re.compile(r"(?<![a-z0-9])neo(?:s|m)?(?![a-z0-9])",re.I)
-OTHER=re.compile(r"rue|(?:^|\W)urs(?:\W|$)|neol[iy]the|yab|bibo",re.I)
-BARE=re.compile(r"平足|无鞋|裸足|flat|bare",re.I)
-SOCK=re.compile(r"丝袜|長襪|长袜|裤袜|連褲|连裤|タイツ|stocking|hosiery|pantyhose|tights",re.I)
-SHOE=re.compile(r"鞋子|高跟|靴|(^|[\s_])(?:shoe|heels?|boots?)",re.I)
-HIDE=re.compile(r"隐藏|隱藏|关闭|關閉|^无|^無|^不穿|without|^no[\s_-]",re.I)
-BIBO="/mt_c0201b0001_bibo.mtrl"
 def need(ok,s):
  if not ok:raise ValueError(s)
-def rawpos(m,i):
- q=m.meshes[i]
- need(q.vertex_buffer_stride==[20,44,0] and q.vertex_count>0,"网格顶点布局未支持")
- b=m.buffers[q.vertex_buffer_offset[0]:q.vertex_buffer_offset[0]+20*q.vertex_count]
- return np.frombuffer(b,dtype=np.uint8).reshape(q.vertex_count,20)[:,:12].view(np.float32).reshape(-1,3).copy()
-def partindices(m,i,p):
- q=m.meshes[i];sm=m.submeshes[q.submesh_index+p]
- b=m.header.idx_offset[0]
- return np.frombuffer(m.buffers[b:b+m.header.idx_buffer_size[0]],dtype=np.uint16)[sm.idx_offset:sm.idx_offset+sm.idx_count]
-def attributes(m,i,p):
- q=m.meshes[i]; n=m.submeshes[q.submesh_index+p].attribute_idx_mask
- return {v for j,v in enumerate(m.attributes) if n & (1 << j)}
-def groups_of(z):
- j=json.loads(z.read("meta.json"))
- gs=j.get("Groups") or core.read_groups(z)
- need(j.get("FileVersion") in (3,4) and gs,"找不到可解析的包内选项")
- j["Groups"]=gs
- if "default_mod.json" in z.namelist():
-  extra=json.loads(z.read("default_mod.json"))
-  j["DefaultData"]=extra
- need(len({g["Name"] for g in gs})==len(gs),"包内有重名组选项")
- return j
-def chosen_route(meta,label,index):
- # Same order as final pack route. The recipe stores low-to-high overrides and locks exact payload hashes.
- gs=sorted(reversed(meta["Groups"]),key=lambda g:g.get("Priority",0),reverse=True)
- picks=[]
- for g in gs:
-  setting=index if g["Name"]==label else g.get("DefaultSettings",0)
-  if g["Type"]=="Single":
-   need(0<=setting<len(g.get("Options",[])),"原包单选组默认值超出范围")
-   aa=[g["Options"][setting]]
-  elif g["Type"] in ("Multi","Imc"):
-   aa=[o for i,o in enumerate(g.get("Options",[])) if setting&(1<<i)]
-  else:
-   need(not any(o.get("Files") for o in g.get("Options",[])) and not g.get("Containers"),"不支持该包的复杂选项布局")
-   aa=[]
-  picks.append((g,aa))
- ids={o.get("Id") for _,opts in picks for o in opts if o.get("Id")}
- order=[(g["Name"],o) for g,opts in picks if core.eq(g.get("Condition"),ids) for o in opts if core.eq(o.get("Condition"),ids) and o.get("Files")]
- mapping={k.casefold():M.normalized(v) for k,v in meta.get("DefaultData",{}).get("Files",{}).items()}
- for _,o in reversed(order):mapping.update({k.casefold():M.normalized(v) for k,v in o["Files"].items()})
- return [[g,o["Name"]] for g,o in reversed(order)], mapping
-def stylebits(meta,eid,regex):
- attrs=set()
+
+def title(obj,kind,i):
+ # Keep the GUI's one-line candidate protocol unambiguous even for multiline labels.
+ name=" ".join(str(obj.get("Name") or "").split())[:70].replace("GUI_CHOICE_REQUIRED","")
+ return f"{name or kind} [{i+1}]"
+
+def gamekeys(opt):
+ return {pack.norm(k) for k in pack.files(opt)}
+
+def routes(meta,side):
+ """A single variable controller may override an always-on resource or default."""
+ owners=defaultdict(set)
+ for key in gamekeys(meta["DefaultData"]):
+  if pack.SHOE_PATH.fullmatch(key):owners[key].add(None)
+ for gi,g in enumerate(meta["Groups"]):
+  for o in g.get("Options",[])+g.get("Containers",[]):
+   for key in gamekeys(o):
+    if pack.SHOE_PATH.fullmatch(key):owners[key].add(gi)
+ need(owners,f"{side} 没找到脚槽 _sho.mdl。只支持独立脚槽，不能使用腿槽或仅含贴图的包。")
+ blocked=pack.swapped_shoe_paths(meta)
+ for game,ids in owners.items():
+  try:
+   need(SHO.fullmatch(game),f"未支持的种族脚槽：{game}（目前自动配鞋仅支持 c0201）")
+   need(game not in blocked,"同一鞋槽还有资源交换，不能唯一确认模型")
+   variables=[]; fixed=[]
+   for gi in sorted(i for i in ids if i is not None):
+    g=meta["Groups"][gi]
+    need(g.get("Type")=="Single" or (side=="A" and g.get("Type")=="Multi"),
+         "鞋槽由组合或多选组控制，无法安全追加")
+    need(not g.get("Condition") and not g.get("Containers") and
+         not any(o.get("Condition") for o in g["Options"]),"多个条件控制这个鞋槽，不能单独确认")
+    (fixed if g["Type"]=="Single" and len(g["Options"])==1 else variables).append(gi)
+   need(len(variables)<=1,"多个可切换选项组同时改变同一鞋槽，未擅自选择")
+   gi=variables[0] if variables else fixed[0] if fixed else None
+   group=meta["Groups"][gi] if gi is not None else None
+   if group and group["Type"]=="Multi":
+    need(len(group["Options"])<=32,"多选袜源的选项过多")
+    options=[(oi,1<<oi) for oi,o in enumerate(group["Options"]) if game in gamekeys(o)]
+    if fixed or None in ids:options.insert(0,(None,0))
+   else:
+    options=[(oi,oi) for oi in range(len(group["Options"]))] if group else [(None,None)]
+   for oi,setting in options:
+    selected={gi:setting} if gi is not None else {}
+    pairs,files=core.route(meta,selected)
+    if game not in files:continue
+    if oi is not None:
+     opt=group["Options"][oi]
+     # A direct assignment must win; an empty option may instead inherit its base.
+     if game in gamekeys(opt):
+      assigned={pack.norm(k):pack.norm(v) for k,v in pack.files(opt).items()}
+      need(assigned[game]==files[game],"目标模型被其他高优先级组覆盖")
+     label=title(group,"组",gi)+" / "+title(opt,"选项",oi)
+    else:label="默认资源"
+    yield game,gi,oi,selected,pairs,files,label,None
+  except (ValueError,IndexError,KeyError,TypeError) as e:
+   yield game,None,None,None,None,None,None,str(e)
+
+def identify(model,side):
+ need(model.header.lod_count==1 and not any(len(getattr(model,k)) for k in
+      ("shapes","shape_meshes","element_ids","terrain_shadow_meshes","terrain_shadow_submeshes","neck_morphs","face_data")),
+      "脚槽含多个 LOD、形态键或特殊部件，不能直接拼接")
+ lod=model.lods[0]
+ need(lod.mesh_idx==0 and lod.mesh_count==len(model.meshes) and not any(getattr(lod,k) for k in
+      ("water_mesh_count","shadow_mesh_count","terrain_shadow_mesh_count","vertical_fog_mesh_count","edge_geometry_size")),
+      "额外渲染网格不支持自动合并")
+ need(len(model.attributes)<=32 and len(set(model.attributes))==len(model.attributes),"脚槽属性重复或超限")
+ skins=[i for i,m in enumerate(model.meshes) if not geo.empty_placeholder(model,i) and model.materials[m.material_idx]==geo.SKIN]
+ need(len(skins)==1,"未找到唯一的独立 Bibo 脚皮，不能核对工程脚型。请确认不是腿槽、合并网格或缺少脚皮。")
+ skin=skins[0]; _,_,p,parts=geo.streams(model,skin)
+ p=p[np.unique(np.concatenate([ids for _,ids in parts]))]
+ info={"skin":skin}
+ offsets=[(i,a) for i,a in enumerate(model.attributes) if a.startswith("heels_offset")]
+ need(all(re.fullmatch(r"heels_offset=-?\d+(?:\.\d+)?",a) for _,a in offsets),"Simple Heels 偏移无法读取")
+ if side=="A":
+  need(not any(float(a.split("=")[1]) for _,a in offsets),"袜源仍绑定了非零高跟偏移，请选平足版")
+  sample=np.unique(p[(p[:,1]<.105)&(np.abs(p[:,0])>.021)],axis=0)
+  scores=[]
+  for foot in (sample[sample[:,0]<0],sample[sample[:,0]>0]):
+   need(len(foot)>=100 and np.ptp(foot[:,2])>.08,"脚皮缺少完整的双脚参照，不能只按局部推断")
+   scores.append(np.quantile(geo.gaps(flat_tree,foot[::max(1,len(foot)//800)]),[.5,.9]))
+  med,p90=np.max(scores,axis=0)
+  need(med<.00012 and p90<.0009,f"双脚与 NeoS 平足不匹配（较差侧中位 {med*1000:.2f} mm，P90 {p90*1000:.2f} mm）")
+  tree=flat_tree
+ else:
+  need(len(offsets)==1,"未找到唯一 Simple Heels 高跟偏移")
+  j,offset=offsets[0];amount=float(offset.split("=")[1])
+  need(0<amount<.4 and any(mask&(1<<j) for mask,_ in parts),"偏移值异常或没有绑定到目标脚皮")
+  tree,_,fit=geo.fit(p,F,H,TR)
+  need(fit["skin_median_mm"]<.16 and fit["skin_p90_mm"]<1.2,
+       f'双脚与 NeoS 高跟不符（中位 {fit["skin_median_mm"]:.2f} mm，P90 {fit["skin_p90_mm"]:.2f} mm）')
+  info.update(heels_attr=offset,k=fit["heel_amount"])
+ return skin,tree,info
+
+def classify(m,side,skin,tree,meta,game):
+ """Derive the role of a mesh from both feet, surface distance and coverage.
+ An IMC bit can link extra pieces; its display string cannot establish the role.
+ """
+ imc=geo.imc_mask(meta,game)
+ def bits(mask):
+  return frozenset(a for j,a in enumerate(m.attributes) if mask&(1<<j)
+                   and re.fullmatch(r"atr_sv_[a-j]",a) and imc&(1<<(ord(a[-1])-97)))
+ skinbits=set().union(*(bits(mask) for mask,_ in geo.streams(m,skin)[3]))
+ # Only the optional hide switch has language-dependent semantics.
+ hidebits=set()
  for g in meta["Groups"]:
-  ident=g.get("Identifier",{})
-  if g.get("Type")!="Imc" or not isinstance(ident,dict) or ident.get("EquipSlot")!="Feet" or ident.get("PrimaryId")!=eid:continue
-  for o in g.get("Options",[]):
-   s=o["Name"]; n=o.get("AttributeMask",0)
-   if re.search(regex,s) and not HIDE.search(s) and type(n) is int:
-    for i in range(10):
-     if n==1<<i:attrs.add("atr_sv_"+chr(97+i))
- return attrs
-def checkskin(m):
- a=[i for i,q in enumerate(m.meshes) if m.materials[q.material_idx]==BIBO]
- need(len(a)==1,"未唯一确认工程脚皮（Bibo 脚皮网格）")
- p=np.unique(rawpos(m,a[0]),axis=0)
- p=p[(p[:,1]<.105)&(np.abs(p[:,0])>.021)]
- need(len(p)>=150,"脚皮范围不完整")
- sample=p[::max(1,len(p)//800)]
- need(np.any(sample[:,0]<0) and np.any(sample[:,0]>0),"工程脚皮不是双脚")
- return a[0],sample
-def distance(tree,p):
- d=np.array([tree.find_nearest(Vector(x))[3] for x in p],dtype=float)
- return float(np.median(d)),float(np.quantile(d,.90))
+  ident=g.get("Identifier")
+  if (g.get("Type")=="Imc" and isinstance(ident,dict) and ident.get("PrimaryId")==int(pack.SHOE_PATH.fullmatch(game)[1])
+      and ident.get("EquipSlot")=="Feet"):
+   for opt in g["Options"]:
+    if re.search("裆|襠|gusset",str(opt.get("Name","")),re.I):
+     for j in range(10):
+      if opt.get("AttributeMask")==1<<j:hidebits.add("atr_sv_"+chr(j+97))
+ rows=[]
+ for i,md in enumerate(m.meshes):
+  if i==skin or geo.empty_placeholder(m,i):continue
+  _,_,pos,parts=geo.streams(m,i)
+  pts=pos[np.unique(np.concatenate([f for _,f in parts]))]
+  lo=pts[(pts[:,1]<=.151066)&(np.abs(pts[:,0])>.021)]
+  feet=[];hidden=[];switches=set();types=set()
+  for j,(mask,ids) in enumerate(parts):
+   keys=bits(mask); switches.update(keys-hidebits)
+   q=pos[np.unique(ids)]
+   low=q[(q[:,1]<=.151066)&(np.abs(q[:,0])>.021)]
+   if len(low):
+    feet.append(j)
+    if len(low)>=24:
+     near=geo.gaps(tree,low[::max(1,len(low)//600)])
+     if np.median(near)<.0045 and max(near)<=.012:types.add("sock")
+     if np.quantile(near,.9)>.011 and np.quantile(near,.99)>.023:types.add("shoe")
+   elif keys&hidebits:hidden.append(j)
+  need(not ({"sock","shoe"}<=types),"同一网格混合鞋体与袜子，不能安全拆分")
+  need(len(switches)<=1 or len(lo)<24,"同一网格受多个独立开关控制，不能把不同部件合并")
+  bit=next(iter(switches)) if len(switches)==1 else None
+  mn=float(pts[:,1].min());mx=float(pts[:,1].max())
+  role=None
+  if len(lo)>=24:
+   dist=geo.gaps(tree,lo[::max(1,len(lo)//900)])
+   med,p90,p99=np.quantile(dist,[.5,.9,.99])
+   if med<.0045 and p90<.007 and max(dist)<=.012 and mn<.11:role="sock"
+   elif mn<.055 and mx<.30 and p90>.011 and p99>.023 and p99<.16:role="shoe"
+   elif mn<.10:raise ValueError("脚部还有无法区分的网格，可能鞋袜合并或坐标不匹配")
+  rows.append(dict(mesh=i,parts=list(range(len(parts))),foot_parts=feet,hide_parts=hidden,role=role,bit=bit,
+                   name=m.materials[md.material_idx].lstrip("/").lower(),maxy=mx,lo=lo))
+ desired="sock" if side=="A" else "shoe"
+ anchors=[r for r in rows if r["role"]==desired]
+ need(anchors,"A 未确认可独立分离的贴脚袜体" if side=="A" else "B 未确认可独立分离的高跟鞋体")
+ controls={r["bit"] for r in anchors}
+ need(len(controls)==1,"同一模型含多个独立鞋／袜开关，无法安全选出一套")
+ control=next(iter(controls))
+ need(control not in skinbits,"鞋／袜与脚皮共用开关，无法安全分离")
+ if control is None:
+  need(len(anchors)==1,"多个无独立开关的同类部件，不能任意拼接")
+  chosen=anchors
+ else:
+  chosen=[r for r in rows if r["bit"]==control]
+  need(all(r["role"] in (None,desired) for r in chosen),"鞋体与袜体共用一个开关，无法安全分离")
+ support=np.vstack([r["lo"] for r in anchors])
+ need(min(np.count_nonzero(support[:,0]<0),np.count_nonzero(support[:,0]>0))>=24
+      and np.ptp(support[:,2])>.07,"鞋／袜没有足够的双脚覆盖，不能猜测附件用途")
+ if side=="A":
+  need(max(r["maxy"] for r in chosen)>.18,"缺少可独立确认的袜身，不能把脚皮当作袜子")
+  for r in chosen:
+   if len(r["lo"]):need(max(geo.gaps(tree,r["lo"]))<=.012,"袜体超出安全贴合范围，疑似合并了鞋体")
+ else:
+  need(all(r["maxy"]<.30 for r in chosen),"鞋与高筒袜部件无法安全分离")
+ return chosen
+
+def source_styles(z,meta,selected,files,mats,game,entry,members):
+ # Follow actual material/texture references; do not rely on the author naming the
+ # group "丝袜材质". Resolve complete routes so no-replacement styles inherit correctly.
+ wanted=set(mats)
+ for mp in M.base_maps(meta):
+  for path,member in mp.items():
+   if pack.norm(path) not in mats:continue
+   rec=members.get(pack.norm(member))
+   need(rec is not None and rec.file_size<=65535,"缺少 A 的袜子材质，或文件大小无效："+path)
+   for _,p,flags in M.material_textures(z.read(rec)):
+    wanted.add(pack.norm(M.tex_request(p,flags)))
+ for c in pack.containers(meta):
+  need(not any(pack.norm(p) in wanted for p in c.get("FileSwaps",{})),"原袜材质或贴图使用了资源交换，无法保证外观")
+ styles={}
+ for gi,g in enumerate(meta["Groups"]):
+  if gi in selected:continue
+  if not any(gamekeys(o)&wanted for o in g.get("Options",[])):continue
+  need(g.get("Type")=="Single" and not g.get("Condition") and
+       not any(o.get("Condition") or game in gamekeys(o) for o in g["Options"]),
+       "袜子材质有条件、多选或同时切换模型，无法独立保留全部外观")
+  default=g.get("DefaultSettings",0)
+  styles[gi]=[default]+[i for i in range(len(g["Options"])) if i!=default]
+ need(math.prod(map(len,styles.values()))<=16,"袜子材质／贴图组合超过 16 种，先缩小选择范围")
+ result={path:{} for path in mats}
+ for combo in itertools.product(*styles.values()):
+  changes=dict(zip(styles,combo))
+  route,actual=core.route(meta,selected|changes)
+  need(actual.get(game)==entry,"原袜外观选项改变了脚槽模型")
+  label=" / ".join(title(meta["Groups"][gi]["Options"][oi],"外观",oi) for gi,oi in changes.items()) or "原材质"
+  for mat in mats:
+   need(mat in actual,"袜子外观缺少该材质："+mat)
+   result[mat][label]={"source_game":mat,"full_route":route}
+ return result
+
 def model_candidates(z,side):
- meta=groups_of(z); members=M.lookup_members(z)
- selectors=[(g,i,o) for g in meta["Groups"] if g.get("Type")=="Single" for i,o in enumerate(g.get("Options",[]))
-            if NEO.search(o.get("Name","")) and not OTHER.search(o.get("Name",""))]
- need(selectors,f"{side} 找不到明确的 NeoS 体型选项，不能确认工程素体")
- found=[]; failures=[]; seen=set(); saw_shoe=False
- for g,i,o in selectors[:16]:
-  if side=="B" and BARE.search(o["Name"]):continue
-  try:route,files=chosen_route(meta,g["Name"],i)
-  except ValueError as e:failures.append(str(e));continue
-  for game,entry in files.items():
+ meta,split,_=core.package(z);members=M.lookup_members(z)
+ found=[]; failures=[]; cache={}
+ claimed={pack.norm(k) for v in M.base_maps(meta) for k in v}
+ for game,gi,oi,selected,pairs,files,label,error in routes(meta,side):
+  if error:
+   failures.append(error);continue
+  try:
+   entry=files[game]
+   need(entry in members,"缺少实际脚槽模型："+entry)
    q=SHO.fullmatch(game)
-   if not q or entry not in members:continue
-   saw_shoe=True
-   # Multiple body selectors may be materially distinct; retain those, dedupe identical A sources.
-   key=(entry,g["Name"],o["Name"]) if side=="B" else entry
-   if key in seen:continue
-   seen.add(key)
-   try:
+   key=(game,entry)
+   if key not in cache:
     contents=core.checked_member(z,members[entry].filename)
-    model=XIVModel.from_bytes(contents)
-    need(not model.shapes and not model.shape_meshes,"模型带形态数据，需明确取哪个状态")
-    idx,pts=checkskin(model);eid=int(q[1][1:])
-    common=dict(body="neo",entry=entry,game=game,sha256=hashlib.sha256(contents).hexdigest(),skin=idx)
-    if side=="A":
-     mid,p90=distance(flat_tree,pts)
-     need(mid<.00012 and p90<.0009,f"已选袜源脚型不吻合 NeoS 平足（中位 {mid*1000:.2f} mm）")
-     bits=stylebits(meta,eid,SOCK)
-     pieces=[]
-     for j,v in enumerate(model.meshes):
-      if j==idx or not re.search(r"_sho_[a-z0-9]+\.mtrl$",model.materials[v.material_idx],re.I):continue
-      matched=[p for p in range(v.submesh_count) if attributes(model,j,p)&bits]
-      if matched:pieces.append((j,matched))
-     need(pieces,"A 没有可独立确认的脚槽袜网格；丝袜可能在腿槽、已和鞋合并，或缺袜子开关")
-     mats=[];sock=[];gap=0.
-     for j,parts in pieces:
-      pos=rawpos(model,j); foot=[];hide=[]
-      for k in parts:
-       idxs=np.unique(partindices(model,j,k));p=pos[idxs]
-       lows=p[(p[:,1]<=.151066)&(np.abs(p[:,0])>.023)]
-       if len(lows)>=24 and p[:,1].min()<.11:
-        foot.append(k)
-        scores=[flat_tree.find_nearest(Vector(v))[3] for v in lows[::max(1,len(lows)//180)]]
-        need(np.median(scores)<.0045 and max(scores)<=.012,"袜体不贴合 NeoS 工程脚型，或识别到成鞋")
-        gap=max(gap,max(scores))
-       else:
-        # A named crotch mask is optional. Never invent this for ordinary long socks.
-        attrs=attributes(model,j,k)
-        hbits=stylebits(meta,eid,re.compile(r"裆|襠|gusset",re.I))
-        if attrs&hbits:hide.append(k)
-      name=model.materials[model.meshes[j].material_idx].lstrip("/")
-      matches=[k for k in files if k.startswith(game.split("/model/")[0]+"/material/") and k.endswith("/"+name.lower())]
-      need(len(matches)==1,"原袜材质缺失或多版本，不能确定："+name)
-      if matches[0] not in mats:mats.append(matches[0])
-      sock.append(dict(mesh=j,parts=parts,foot_parts=foot,hide_parts=hide,material=mats.index(matches[0])))
-     need(any(x["foot_parts"] for x in sock),"识别到袜身但缺少平足脚部")
-     # Carry actual original texture options from material-only groups.
-     styles={}
-     for material in mats:
-      variants={}
-      for g2 in meta["Groups"]:
-       if g2.get("Type")!="Single" or not SOCK.search(g2["Name"]) or not re.search("材质|material|texture|光泽",g2["Name"],re.I):continue
-       opts=g2["Options"]
-       if any(material in x.get("Files",{}) for x in opts):
-        need(not variants,"多个袜子材质组同时改变同一材质，无法安全合并")
-        for opt in opts:variants[opt["Name"]]={"source_game":material,"route":[[g2["Name"],opt["Name"]]]}
-        # Remove selected default override so a style with no replacement falls back to the base.
-        route=[pair for pair in route if pair[0]!=g2["Name"]]
-      styles[material]=variants or {"原材质":{"source_game":material,"route":[]}}
-     found.append(dict(payload=common|{"route":route,"stockings":sock},styles=styles,
-                        label=f'{g["Name"]} / {o["Name"]}：{game}，袜子网格 '+",".join(str(j) for j,_ in pieces)))
-    else:
-     heel=[x for x in model.attributes if x.startswith("heels_offset")]
-     need(len(heel)==1 and re.fullmatch(r"heels_offset=([0-9]+\.[0-9]+|[0-9]+)",heel[0]) and float(heel[0].split("=")[1])>0,
-          "没有唯一可读取的 Simple Heels 高跟值")
-     need(any(heel[0] in attributes(model,idx,k) for k in range(model.meshes[idx].submesh_count)),"抬高值不在目标脚皮上")
-     bits=stylebits(meta,eid,SHOE)
-     need(bits,"没有能确认来源的鞋子开关（鞋体未被当作袜子猜）")
-     shoes=[j for j,v in enumerate(model.meshes) if j!=idx and v.submesh_count and
-            all(attributes(model,j,p)&bits for p in range(v.submesh_count))]
-     need(shoes,"目标鞋组无法和袜体分开")
-     bnames=[model.materials[model.meshes[j].material_idx].lstrip("/").lower() for j in shoes]
-     mats=[{k.split("/")[-2] for k in files if k.startswith(game.split("/model/")[0]+"/material/") and k.endswith("/"+name)} for name in bnames]
-     need(mats and all(len(x)==1 for x in mats) and len(set.union(*mats))==1,"目标鞋材质的游戏版本不能唯一确认")
-     # Match the actual elevated skin, not a coefficient chosen from the name or display height.
-     mid0,_=distance(flat_tree,pts)
-     need(mid0>.0015,"目标模型仍是平足")
-     first=[]
-     def score(k):
-      tree=BVHTree.FromPolygons((F+(H-F)*k).tolist(),TR.tolist(),all_triangles=True)
-      return (*distance(tree,pts),k)
-     for n in range(5,51):first.append(score(n/50.))
-     coarse=min(first)[2]
-     mid,p90,k=min(score(round(coarse+dx,3)) for dx in (-.015,-.01,-.005,0,.005,.01,.015) if .1<=coarse+dx<=1)
-     need(mid<.00016 and p90<.0012,f"找不到相符的 NeoS 高跟脚型参照（中位 {mid*1000:.2f} mm）")
-     claimed={k for v in M.base_maps(meta) for k in v}|set(files)
-     found.append(dict(payload=common|{"group":g["Name"],"option":o["Name"],"heels_attr":heel[0],"shoes":shoes},
-                 k=k,variant=next(iter(mats[0])),stem=q[2],equip=q[1],claimed=sorted(claimed),
-                 label=f'{g["Name"]} / {o["Name"]}：{game}，抬高 {heel[0].split("=")[1]}'))
-   except (ValueError,KeyError,IndexError,TypeError) as e:
-    failures.append(f"{o['Name']} / {Path(game).name}：{e}")
- need(saw_shoe,side+" 未找到独立脚槽模型：丝袜可能在腿槽，或包内没有脚槽资源。")
+    model=geo.XIVModel.from_bytes(contents)
+    idx,tree,info=identify(model,side)
+    chosen=classify(model,side,idx,tree,meta,game)
+    for r in chosen:
+     del r["lo"]
+    cache[key]=(hashlib.sha256(contents).hexdigest(),info,chosen)
+   sha,info,chosen=cache[key]
+   common=dict(body="neo",entry=entry,game=game,sha256=sha,skin=info["skin"])
+   mats=[]; pieces=[]
+   for r in chosen:
+    name=r["name"]
+    need(re.fullmatch(r"mt_[a-z0-9_]+_sho_[a-z0-9_]+\.mtrl",name),"未识别的脚槽材质："+name)
+    matches=[k for k in files if k.startswith(game.split("/model/")[0]+"/material/") and k.endswith("/"+name)]
+    need(len(matches)==1,"袜子／鞋材质缺失或有多个版本，不能确定："+name+"。若依赖前置包，请先补齐对应资源。")
+    need(files[matches[0]] in members,"缺少引用的材质文件："+matches[0])
+    if matches[0] not in mats:mats.append(matches[0])
+    pieces.append({k:r[k] for k in ("mesh","parts","foot_parts","hide_parts")}|{"material":mats.index(matches[0])})
+   if side=="A":
+    styles=source_styles(z,meta,selected,files,mats,game,entry,members)
+    found.append(dict(payload=common|{"route":pairs,"stockings":pieces},styles=styles,
+                      label=label+"：%s，袜网格 "%q[1]+",".join(str(r["mesh"]) for r in pieces)))
+   else:
+    variants={p.split("/")[-2] for p in mats}
+    need(len(variants)==1,"目标鞋材质的版本不能唯一确认")
+    group=meta["Groups"][gi] if gi is not None else None
+    found.append(dict(payload=common|{"group":group.get("Name","") if group else "",
+                      "option":group["Options"][oi].get("Name","") if group else "默认资源",
+                      "group_index":gi,"option_index":oi,"heels_attr":info["heels_attr"],"shoes":[r["mesh"] for r in pieces]},
+                      k=info["k"],variant=next(iter(variants)),stem=q[2],equip=q[1],claimed=claimed,
+                      label=label+"："+q[1]+"，抬高 "+info["heels_attr"].split("=")[1]))
+  except (ValueError,KeyError,IndexError,TypeError) as e:
+   failures.append(f"{label} / {Path(game).name}：{e}")
  need(found,side+" 没有可确认的候选："+ "；".join(failures[:5]))
- need(len(found)<=12,side+" 候选过多，请先缩小可识别的体型选项")
+ need(len(found)<=64,side+" 有超过 64 个有效选项，请先缩小输入范围")
  return found
+
 def plans(A,B):
- out=[]
- for a in A:
-  for b in B:
-   d=dict(a["payload"]);t=b["payload"];materials=[]
-   allnames={tuple(st) for st in a["styles"].values()}
-   if len(allnames)!=1:continue
-   for styles in a["styles"].values():
-    for letter in "xyzuvwtsrqponmlk":
-     name=f'mt_{b["stem"]}_sho_{letter}.mtrl'
-     path=f'chara/equipment/{b["equip"]}/material/{b["variant"]}/{name}'
-     if path not in b["claimed"] and all(x["target_game"]!=path for x in materials):break
-    else:raise ValueError("没有可安全分配的目标袜材质路径")
-    materials.append(dict(mdl_name="/"+name,target_game=path,variant=b["variant"],styles=styles))
-   d["materials"]=materials
-   out.append(dict(description="A "+a["label"]+" | B "+b["label"],profile=dict(version=1,label="追加平足袜",
-    reference=dict(body="neo",file=str(REF),sha256=core.digest(REF),heel_amount=b["k"],foot_y_max=.151066,max_ref_gap=.012,max_output_move=.12),
-    target=t,donor=d)))
- need(out,"袜片材质的多选路线无法合并")
- need(len(out)<=16,"有效组合过多，请先缩小输入包范围")
+ need(len(A)*len(B)<=512,"有效组合超过 512 种，请先缩小输入范围")
+ out=[]; fingerprint=core.digest(REF)
+ for a,b in itertools.product(A,B):
+  d=dict(a["payload"]);materials=[]
+  for styles in a["styles"].values():
+   for letter in "xyzuvwtsrqponmlkjihgfedcba":
+    name=f'mt_{b["stem"]}_sho_{letter}.mtrl'
+    path=f'chara/equipment/{b["equip"]}/material/{b["variant"]}/{name}'
+    if path not in b["claimed"] and all(x["target_game"]!=path for x in materials):break
+   else:raise ValueError("没有可安全分配的目标袜材质路径")
+   materials.append(dict(mdl_name="/"+name,target_game=path,variant=b["variant"],styles=styles))
+  d["materials"]=materials
+  out.append(dict(description="A "+a["label"]+" | B "+b["label"],profile=dict(version=1,label="追加平足袜",
+    reference=dict(body="neo",file=str(REF),sha256=fingerprint,heel_amount=b["k"],foot_y_max=.151066,max_ref_gap=.012,max_output_move=.12),
+    target=b["payload"],donor=d)))
  return out
 try:
  a,b,o=map(Path,sys.argv[sys.argv.index("--")+1:])
- from foot_reference_families import read
- F,H,TR=read(REF,"NeoS")
- flat_tree=BVHTree.FromPolygons(F.tolist(),TR.tolist(),all_triangles=True)
+ F,H,TR=families.read(REF,"NeoS")
+ flat_tree=geo.tree(F,TR)
  with zipfile.ZipFile(a) as A,zipfile.ZipFile(b) as B:
   AA=model_candidates(A,"A");BB=model_candidates(B,"B")
  o.write_text(json.dumps({"choices":plans(AA,BB)},ensure_ascii=False),encoding="utf-8")

@@ -46,14 +46,10 @@ need(declared is None or declared == {"neo":"NeoS","rue":"Rue"}[V["body"]],
 need(V["body"] != "rue" or geom_hash(F,HH,TR) != NEO_GEOMETRY_SHA,
      "不能把 NeoS 脚型当作 Rue 使用。")
 def raw(m,i):
- q=m.meshes[i]; s0,s1=old.read_mesh_streams(m,i)
- need(q.vertex_buffer_stride==[20,44,0] and q.vertex_count>0,"Unrecognized mesh vertex declaration.")
- v=np.frombuffer(s0,dtype=np.uint8).reshape(q.vertex_count,20).copy()
- pos=v[:,:12].view(np.float32).reshape(-1,3)
- parts=[old.read_submesh_indices(m,j) for j in range(q.submesh_index,q.submesh_index+q.submesh_count)]
- need(all(len(f)>0 and len(f)%3==0 and min(f)>=0 and max(f)<len(pos) for f in parts),
-      "Invalid or empty selected Mesh/Part triangles.")
- return v,s1,pos,parts
+ # Share the validated, declaration-aware stream reader with the flat converter.
+ from neo_auto_flat_geometry import streams
+ first,second,pos,parts=streams(m,i)
+ return first,second.tobytes(),pos,[idx for _,idx in parts]
 def indices(seq,count,role):
  need(isinstance(seq,list) and all(type(a) is int and 0<=a<count for a in seq)
       and len(seq)==len(set(seq)),f"Invalid or duplicate indices in {role}.")
@@ -110,7 +106,15 @@ after=np.array([tuple(v.co) for v in bpy.data.objects[o.name+"__flat_to_heel"].d
 before=np.asarray(coords)
 untouched=np.ones(len(before),dtype=bool);untouched[np.asarray(changed)]=False
 need(np.array_equal(before[untouched],after[untouched]),"Coordinates changed outside explicit selected foot region.")
-bmap={b:i for i,b in enumerate(S.bones)}
+need(all(len(m.bones)==len(set(m.bones))==len(m.bone_bounding_boxes) for m in (S,H)),
+     "骨骼名称重复或骨骼边界数据不完整，无法安全合并")
+bones=list(S.bones); boxes=list(S.bone_bounding_boxes)
+bmap={b:i for i,b in enumerate(bones)}
+for i in [skinH]+shoes:
+ for j in H.bone_tables[H.meshes[i].bone_table_idx].bone_idx:
+  need(0<=j<len(H.bones),"目标鞋／脚皮的骨骼索引无效")
+  if H.bones[j] not in bmap:
+   bmap[H.bones[j]]=len(bones);bones.append(H.bones[j]);boxes.append(H.bone_bounding_boxes[j])
 def spec(m,i,mat,parts=None,p=None,heel_attr=False):
  s0,s1,pos,allparts=raw(m,i)
  if p is not None:pos[:]=p
@@ -118,7 +122,7 @@ def spec(m,i,mat,parts=None,p=None,heel_attr=False):
  for j in (range(len(allparts)) if parts is None else parts):
   attrs.append({"idx":allparts[j],"attr_mask":int(heel_attr and bool(H.submeshes[m.meshes[i].submesh_index+j].attribute_idx_mask & bit))})
  return dict(vdecl=m.vertex_declarations[i],base_mesh=m.meshes[i],vertex_count=len(pos),
-             s0=s0.tobytes(),s1=s1,stride0=20,stride1=44,pos=pos,
+             s0=s0.tobytes(),s1=s1,stride0=m.meshes[i].vertex_buffer_stride[0],stride1=m.meshes[i].vertex_buffer_stride[1],pos=pos,
              bone_table=[bmap[m.bones[j]] for j in m.bone_tables[m.meshes[i].bone_table_idx].bone_idx],
              material_idx=mat,submeshes=attrs)
 
@@ -141,10 +145,10 @@ for high in (False,True):
     if name not in mats:mats.append(name)
     specs.append(spec(H,i,mats.index(name),heel_attr=True))
   attr=[T["heels_attr"]] if high else []
-  out=old.assemble_mdl(template=S,attributes=attr,materials=mats,bones=S.bones,
-                       bone_bboxes=S.bone_bounding_boxes,mesh_specs=specs)
+  out=old.assemble_mdl(template=S,attributes=attr,materials=mats,bones=bones if high else S.bones,
+                       bone_bboxes=boxes if high else S.bone_bounding_boxes,mesh_specs=specs)
   verify=old.XIVModel.from_bytes(out)
-  need(verify.attributes==attr and verify.materials==mats and not verify.shapes,
+  need(verify.attributes==attr and verify.materials==mats and verify.bones==(bones if high else S.bones) and not verify.shapes,
        "MDL material/shape/heel metadata readback changed.")
   for i,rec in enumerate(specs):
    a,b,v,idx=raw(verify,i)
@@ -153,6 +157,9 @@ for high in (False,True):
         all(np.array_equal(x,y["idx"]) for x,y in zip(idx,rec["submeshes"])),
         "Final model streams changed during serialization.")
    md=verify.meshes[i]
+   need(md.material_idx==rec["material_idx"] and
+        list(verify.bone_tables[md.bone_table_idx].bone_idx)==rec["bone_table"],
+        "成品材质绑定或骨骼表回读不一致")
    need([verify.submeshes[md.submesh_index+j].attribute_idx_mask for j in range(md.submesh_count)]==
         [x["attr_mask"] for x in rec["submeshes"]],"Model attribute readback mismatch.")
   (W/(tag+".mdl")).write_bytes(out)

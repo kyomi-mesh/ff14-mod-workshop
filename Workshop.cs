@@ -38,7 +38,7 @@ internal sealed class Workshop : Form {
  public Workshop():this(SystemLayoutScale()){}
  internal Workshop(float scale) {
   layoutScale=scale;
-  Text="FF14 二次加工台 · v0.2.3"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+  Text="FF14 二次加工台 · v0.2.4"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
   MinimumSize=new Size(Math.Min(D(690),work.Width),Math.Min(D(500),work.Height));
   Size=new Size(Math.Min(D(920),work.Width),Math.Min(D(805),work.Height));
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);
@@ -226,7 +226,7 @@ internal sealed class Workshop : Form {
   sourceLabel.Text=heel?"目标的高跟包（B）":"源 MOD";
   bool mismatch=heel&&bodyA.SelectedIndex>=0&&bodyB.SelectedIndex>=0&&bodyA.SelectedIndex!=bodyB.SelectedIndex;
   bool matching=!heel||(File.Exists(donor.Text)&&bodyA.SelectedIndex>=0&&bodyA.SelectedIndex==bodyB.SelectedIndex);
-  tip.Text=mismatch?"素体不匹配：NeoS 只能配 NeoS，Rue 只能配 Rue。":heel?"只适用丝袜单独做在脚槽、袜网格可与鞋／脚皮分开的 MOD。\r\n另存 B 完整包＋适配好的 A 袜子；A、B 不改。Rue 未实测。":"平足／膝窝生成完整新包；母模重做只输出预览。";
+  tip.Text=mismatch?"素体不匹配：NeoS 只能配 NeoS，Rue 只能配 Rue。":heel?"只适用丝袜单独做在脚槽、可与鞋和脚皮分开的 MOD。无需改名。\r\n另存 B 完整包＋适配好的 A 袜子；A、B 不改。Rue 未实测。":"平足／膝窝生成完整新包；母模重做只输出预览。";
   run.Text=(Checked(0)||Checked(1)||heel)?"生成完整新包":"生成预览";
   outputPreview.Text=steps.CheckedItems.Count==0?"先勾选操作":!File.Exists(src.Text)||!Directory.Exists(dst.Text)
    ?(heel?"先选择 B，之后显示新包路径":"先选择源 MOD 和输出位置")

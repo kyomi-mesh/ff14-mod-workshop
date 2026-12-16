@@ -16,6 +16,7 @@ from datetime import UTC,datetime
 from pathlib import Path
 from zipfile import ZIP_DEFLATED,ZIP_STORED,ZipFile
 import importlib.util
+import flat_engine as pack
 
 R=Path(__file__).resolve().parent
 TOOLS=Path(__file__).resolve().parent
@@ -61,21 +62,67 @@ def opt(g,n):return next(a for a in g["Options"] if a["Name"]==n)
 def eq(cond,sel):
  if cond is None:return True
  if cond["Type"]=="And":return all(eq(c,sel) for c in cond["Conditions"])
- return cond["Type"]=="Setting" and cond["Setting"] in sel
-def resolve(meta,choices):
- gs=sorted(reversed(meta["Groups"]),key=lambda q:q.get("Priority",0),reverse=True)
- selected=[(g,[g["Options"][choices.get(g["Name"],g["DefaultSettings"])]] if g["Type"]=="Single" else
-     [o for i,o in enumerate(g["Options"]) if choices.get(g["Name"],g["DefaultSettings"]) & (1<<i)]) for g in gs]
- ids={o.get("Id") for _,ops in selected for o in ops if o.get("Id")}
- out={}
- for g,ops in selected:
-  if eq(g.get("Condition"),ids):
-   for o in ops:
-    if eq(o.get("Condition"),ids):
-     for k,v in o.get("Files",{}).items(): out.setdefault(k,m.normalized(v))
- for k,v in meta.get("DefaultData",{}).get("Files",{}).items():out.setdefault(k,m.normalized(v))
- return out
+ check(cond["Type"]=="Setting","原包用了暂不支持的条件类型："+str(cond.get("Type")))
+ return cond["Setting"] in sel
 
+def package(z):
+ """Unify the two layouts in memory only. Never write v4 conditions to v3."""
+ ix=pack.index(z)
+ meta,split_keys=pack.manifest_files(z,ix)
+ split="Groups" not in pack.json_bytes(z.read(ix["meta.json"]))
+ check(not (not split and "default_mod.json" in ix),"同一包同时含有内嵌及分离选项，无法判定以哪一份为准")
+ check(all(isinstance(g,dict) and isinstance(g.get("Options",[]),list)
+           and isinstance(g.get("Containers",[]),list) for g in meta["Groups"]),"选项清单结构不完整")
+ for c in pack.containers(meta):
+  paths=[pack.norm(k) for k in pack.files(c)]
+  check(len(paths)==len(set(paths)),"同一选项存在重复资源映射（大小写或斜杠不同）")
+ return meta,split,split_keys
+
+def route(meta,choices):
+ """Return low-to-high *indices*, never labels: labels can be duplicated or empty."""
+ selected=[]
+ for gi,g in sorted(enumerate(meta["Groups"]),key=lambda item:(item[1].get("Priority",0),item[0]),reverse=True):
+  opts=g.get("Options",[])
+  value=choices.get(gi,choices.get(g.get("Name"),g.get("DefaultSettings",0)))
+  check(type(value) is int and value>=0,"选项值无效")
+  if g.get("Type")=="Single":
+   check(value<len(opts),"原包单选组的默认编号超出范围")
+   hits=[value]
+  elif g.get("Type") in ("Multi","Imc"):
+   hits=[i for i in range(len(opts)) if value & (1<<i)]
+   if g.get("Type")=="Multi":
+    hits.sort(key=lambda i:opts[i].get("Priority",0),reverse=True)
+  else:
+   check(not any(pack.files(o) for o in opts+g.get("Containers",[])),"暂不支持该组合式资源布局")
+   hits=[]
+  selected.extend((gi,i) for i in hits)
+ ids={meta["Groups"][gi]["Options"][i].get("Id") for gi,i in selected}-{None,""}
+ pairs=[]; out={pack.norm(k):pack.norm(v) for k,v in pack.files(meta.get("DefaultData",{})).items()}
+ for gi,i in reversed(selected):
+  g=meta["Groups"][gi];o=g["Options"][i]
+  if eq(g.get("Condition"),ids) and eq(o.get("Condition"),ids) and pack.files(o):
+   pairs.append([gi,i])
+   out.update({pack.norm(k):pack.norm(v) for k,v in pack.files(o).items()})
+ return pairs,out
+
+def resolve(meta,choices):
+ return route(meta,choices)[1]
+
+def updates(z,original,meta):
+ before,split,keys=package(z)
+ check(before==original,"生成前 B 清单发生变化")
+ if not split:return {"meta.json":meta}
+ check(meta["DefaultData"]==before["DefaultData"] and len(meta["Groups"]) in (len(keys),len(keys)+1),
+       "无法以原分文件布局保存本次配对")
+ out={"meta.json":{k:v for k,v in meta.items() if k not in ("Groups","DefaultData")}}
+ for gi,key in enumerate(keys):
+  if before["Groups"][gi]!=meta["Groups"][gi]:out[key]=meta["Groups"][gi]
+ if len(meta["Groups"])>len(keys):
+  n=max([int(k.split("_")[1].split(".")[0]) for k in keys]+[0])+1
+  new=f"group_{n:03d}_hosiery.json"
+  check(new not in pack.index(z),"新增选项清单与原包冲突")
+  out[new]=meta["Groups"][-1]
+ return out
 
 def append_options(bz,sz,work):
  bm=m.lookup_members(bz); sm=m.lookup_members(sz)
@@ -182,28 +229,35 @@ def write_package(src,donor,out,profile=None):
   work=Path(tmp)
   pending=work/"package.pending"
   with Z(src) as bz,Z(donor) as sz:
-   original_names={g["Name"] for g in json.loads(bz.read("meta.json"))["Groups"]}
+   original,_,_=package(bz)
+   original_names={g.get("Name","") for g in original["Groups"]}
    if profile:
     import reverse_profile
     meta,models,assets=reverse_profile.addon(bz,sz,work,profile,sys.modules[__name__])
    else:
     meta,models,assets=append_options(bz,sz,work)
+   changed=updates(bz,original,meta)
+   old_ix=pack.index(bz)
    kw={} if staged else {"compresslevel":4}
    with Z(pending,"x",compression,**kw) as dest:
     for e in bz.infolist():
-     if e.filename=="meta.json":
-      dest.writestr(e.filename,json.dumps(meta,ensure_ascii=False,indent=2).encode("utf-8"))
+     if not e.is_dir() and pack.norm(e.filename) in changed:
+      dest.writestr(e.filename,json.dumps(changed[pack.norm(e.filename)],ensure_ascii=False,indent=2).encode("utf-8"))
      elif e.is_dir():dest.writestr(e.filename,b"")
      else:m.write_entry(bz,e,dest,e.filename)
+    for n in changed.keys()-old_ix.keys():
+     dest.writestr(n,json.dumps(changed[n],ensure_ascii=False,indent=2).encode("utf-8"))
     for n,data in assets.materials.items():dest.writestr(n,data)
     for n,asset in assets.textures.items():m.write_entry(asset.archive,asset.entry,dest,n)
     for n,path in models.items():dest.write(path,n)
    with Z(pending) as z:
     check(z.testzip() is None,"Output CRC check failed.")
     check(all(e.CRC==z.getinfo(e.filename).CRC and e.file_size==z.getinfo(e.filename).file_size
-              for e in bz.infolist() if e.filename!="meta.json"),"Original asset changed.")
+              for e in bz.infolist() if e.is_dir() or pack.norm(e.filename) not in changed),"Original asset changed.")
     check(all(z.read(n)==p.read_bytes() for n,p in models.items()),"Output MDL differs from stage asset.")
-    check(z.namelist().count("meta.json")==1 and (not staged or all(e.compress_type==ZIP_STORED for e in z.infolist())),
+    check(package(z)[0]==meta,"成品选项清单回读不一致")
+    pack.references(meta,pack.index(z))
+    check((not staged or all(e.compress_type==ZIP_STORED for e in z.infolist())),
           "Invalid ZIP metadata or intermediate compression.")
   check(base_sha==digest(src) and donor_sha==digest(donor),"An input changed during this run.")
   if os.name=="nt":os.rename(pending,out)
@@ -211,7 +265,7 @@ def write_package(src,donor,out,profile=None):
    os.link(pending,out)
    pending.unlink()
  print(json.dumps({"status":"ok","output":str(out),"sha256":digest(out),"target_sha256":base_sha,"donor_sha256":donor_sha,
-                   "options":[g["Name"] for g in meta["Groups"] if g["Name"] not in original_names and "内部：" not in g["Name"]],"neom_only":not profile or profile["target"]["option"]=="neom belly","body_family":profile["target"]["body"] if profile else "neo","body_option":profile["target"]["option"] if profile else "neom belly","explicit_profile":bool(profile),"staged_zip_stored":staged,
+                   "options":[g.get("Name","") for g in meta["Groups"] if g.get("Name","") not in original_names and "内部：" not in g["Name"]] or [profile["label"] if profile and "label" in profile else "追加平足袜"],"neom_only":not profile or profile["target"]["option"]=="neom belly","body_family":profile["target"]["body"] if profile else "neo","body_option":profile["target"]["option"] if profile else "neom belly","explicit_profile":bool(profile),"staged_zip_stored":staged,
                    "simple_heels_heel":profile["target"]["heels_attr"] if profile else "heels_offset=0.0482","simple_heels_flat":None,"game_fit_verified":False},ensure_ascii=False),flush=True)
 
 def main():

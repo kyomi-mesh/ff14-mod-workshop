@@ -15,18 +15,13 @@ def main():
   cmd=[sys.executable,str(HERE/"reverse_engine.py"),str(b),str(o),"--donor",str(d),"--body",a.body]
   if cfg:cmd.extend(("--profile",str(cfg)))
   return subprocess.run(cmd,cwd=HERE).returncode
- if not a.recognize_only:
-  with zipfile.ZipFile(b) as target:
-   meta=json.loads(target.read("meta.json"))
-   core.check(isinstance(meta,dict) and isinstance(meta.get("Groups"),list),
-              "目标高跟包 B 的选项为分离格式或缺少分组选项；此功能目前需要内嵌 Groups 格式。不是配套软件设置问题。")
  if a.profile and not a.recognize_only:return worker(a.profile)
  core.check(a.body=="neo","Rue 未实测；当前没有可自动核对的 Rue 工程脚型。不会改用 NeoS。")
  with tempfile.TemporaryDirectory(prefix="ff14_auto_pair_") as tmp:
   tmp=Path(tmp);path=tmp/"choices.json"
   print("正在读取 A 的脚槽袜子、B 的鞋体和 NeoS 工程脚型……",flush=True)
   chk=subprocess.run([str(core.BLENDER),"-b","--factory-startup","--disable-autoexec","--python-exit-code","1","--python",str(HERE/"reverse_auto_scan.py"),"--",str(d),str(b),str(path)],
-          cwd=core.BLENDER.parent,capture_output=True,timeout=180,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+          cwd=core.BLENDER.parent,capture_output=True,timeout=360,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
   logs=(chk.stdout+chk.stderr).decode("utf-8",errors="replace")
   reason=[l.split("FF14_AUTO_STOP: ",1)[1] for l in logs.splitlines() if "FF14_AUTO_STOP: " in l]
   core.check(chk.returncode==0 and path.is_file(),reason[-1] if reason else "识别未完成："+logs[-1800:])
@@ -52,5 +47,5 @@ def main():
 
 if __name__=="__main__":
  try:sys.exit(main())
- except (ValueError,KeyError,OSError,zipfile.BadZipFile,subprocess.SubprocessError) as e:
+ except (ValueError,TypeError,IndexError,KeyError,OSError,zipfile.BadZipFile,subprocess.SubprocessError) as e:
   print("已停止："+str(e),file=sys.stderr,flush=True);sys.exit(1)
