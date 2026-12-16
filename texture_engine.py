@@ -256,7 +256,7 @@ def main():
                 next(x for x in info if x["game_path"]==log).update(dims)
                 decoded[log]=image
             img.append({**{k:v for k,v in m.items() if k!="texture"},"file":str(decoded[log])})
-        prep=dict(cfg,source_geometry=geo,transfer_maps=img)
+        prep=dict(cfg,mode=mode,source_geometry=geo,transfer_maps=img)
         stage=w/"prepared.json"; stage.write_text(json.dumps(prep,ensure_ascii=False),encoding="utf-8")
         dest=w/"result"
         print("运行 Blender，生成母模贴图适配预览……",flush=True)

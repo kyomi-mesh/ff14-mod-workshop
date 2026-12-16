@@ -15,6 +15,11 @@ def main():
   cmd=[sys.executable,str(HERE/"reverse_engine.py"),str(b),str(o),"--donor",str(d),"--body",a.body]
   if cfg:cmd.extend(("--profile",str(cfg)))
   return subprocess.run(cmd,cwd=HERE).returncode
+ if not a.recognize_only:
+  with zipfile.ZipFile(b) as target:
+   meta=json.loads(target.read("meta.json"))
+   core.check(isinstance(meta,dict) and isinstance(meta.get("Groups"),list),
+              "目标高跟包 B 的选项为分离格式或缺少分组选项；此功能目前需要内嵌 Groups 格式。不是配套软件设置问题。")
  if a.profile and not a.recognize_only:return worker(a.profile)
  core.check(a.body=="neo","Rue 未实测；当前没有可自动核对的 Rue 工程脚型。不会改用 NeoS。")
  with tempfile.TemporaryDirectory(prefix="ff14_auto_pair_") as tmp:

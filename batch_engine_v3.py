@@ -1,6 +1,9 @@
 """FF14 Workshop v2: one selection, one publish directory, at most one final compressed PMP."""
-import argparse, copy, hashlib, json, os, shutil, subprocess, sys, tempfile, uuid, zipfile
+import argparse, copy, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, uuid, zipfile
 from contextlib import contextmanager
+if sys.version_info < (3, 11):
+    print("已停止：该 Blender 附带的 Python 版本过旧，需要 3.11 或更新。请在配套软件设置里选更新的完整 Blender。", file=sys.stderr)
+    sys.exit(1)
 import flat_engine as manifests
 from pathlib import Path
 
@@ -37,6 +40,12 @@ def bundle(src,dst,base):
         ix=manifests.index(a)
         manifests.references(manifests.read_meta(a,ix),ix)
 
+def is_reparse_point(path):
+    # is_junction() was only added in Python 3.12. Reject all Windows reparse points
+    # using lstat so Blender's Python 3.11 can safely do the same cleanup.
+    attrs = getattr(path.lstat(), "st_file_attributes", 0)
+    return bool(attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
 @contextmanager
 def staging_directory(parent):
     parent=parent.resolve(strict=True)
@@ -53,7 +62,7 @@ def staging_directory(parent):
         yield child
     finally:
         if child.exists():
-            if child.resolve()!=child or child.parent!=parent or child.is_symlink() or child.is_junction():
+            if child.resolve()!=child or child.parent!=parent or child.is_symlink() or is_reparse_point(child):
                 raise OSError("临时目录已被替换，未自动清理。")
             shutil.rmtree(child)
 

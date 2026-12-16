@@ -203,8 +203,8 @@ BASE_SHO = "chara/equipment/e0001/model/c0201e0001_sho.mdl"
 MAX_FOOT_Y = 0.151066
 
 
-def assets(path):
-    require(path.is_file() and digest(path) == ASSET_SHA[path.name],
+def assets(path, key=None):
+    require(path.is_file() and digest(path) == ASSET_SHA[key or path.name],
             f"Verified calibration asset missing or changed: {path}")
     return path
 
@@ -244,7 +244,7 @@ def blender_stage(db, work):
         o = bpy.data.objects.new(name, m)
         bpy.context.scene.collection.objects.link(o)
         return o
-    with np.load(assets(DEVKIT), allow_pickle=False) as f:
+    with np.load(assets(DEVKIT, "Feet_0.0.npz"), allow_pickle=False) as f:
         p, h, tri = [f[k].tolist() for k in ("flat", "heel", "triangles")]
     make_obj("NeoS_Flat", p, tri)
     make_obj("NeoS_Heel", h, tri)
@@ -437,6 +437,11 @@ class UnmatchedCalibration(InputError):
 
 
 def automatic_neo(z, meta, ix, source, work, scan=False):
+    root=Path(os.environ.get("FF14_XIVPY_ROOT", ""))
+    require((root/"xivpy"/"model").is_dir(),
+            "自动追加平足需要 XIV Instant Edit 脚本。请在「配套软件设置」选择 xivpy 或它的上一层。")
+    require(DEVKIT.is_file() or Path(os.environ.get("FF14_RUE_REF", "")).is_file(),
+            "自动追加平足需要脚型参照。请先在主窗口选择与你的 MOD 匹配的 NeoS 或 Rue 工程素体。")
     work.mkdir()
     exe=Path(__file__).resolve().parent/"neo_auto_flat_geometry.py"
     require(exe.is_file(),"缺少 NEO 自动转平足脚本")

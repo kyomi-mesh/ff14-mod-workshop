@@ -21,7 +21,7 @@ internal sealed class Workshop : Form {
  readonly Label status=new Label(), tip=new Label(), sourceLabel=new Label();
  readonly TextBox outputPreview=new TextBox();
  readonly CheckBox advanced=new CheckBox();
- readonly Button neoBody=new Button(), rueBody=new Button();
+ readonly Button neoBody=new Button(), rueBody=new Button(), setup=new Button();
  bool configuring;
  readonly Button run=new Button(), open=new Button(), send=new Button(), openLog=new Button(), admin=new Button();
  readonly bool elevated=IsAdministrator();
@@ -38,13 +38,13 @@ internal sealed class Workshop : Form {
  public Workshop():this(SystemLayoutScale()){}
  internal Workshop(float scale) {
   layoutScale=scale;
-  Text="FF14 二次加工台 · v0.2.0"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+  Text="FF14 二次加工台 · v0.2.1"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
   MinimumSize=new Size(Math.Min(D(690),work.Width),Math.Min(D(500),work.Height));
   Size=new Size(Math.Min(D(920),work.Width),Math.Min(D(805),work.Height));
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);
   AutoScaleMode=AutoScaleMode.None;
   main.Dock=DockStyle.Top;main.Padding=new Padding(D(16),D(10),D(16),D(8));main.ColumnCount=1;main.RowCount=14;
-  foreach(int h in new[]{94,112,54,40,42,42,44,42,42,32,-1,40,40,48})main.RowStyles.Add(h<0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,D(h)));
+  foreach(int h in new[]{118,112,54,40,42,42,44,42,42,32,-1,40,40,48})main.RowStyles.Add(h<0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,D(h)));
   var header=new Panel{Dock=DockStyle.Fill};
   header.Controls.Add(new Label{Text="FF14 二次加工台",Font=new Font(Font.FontFamily,19,FontStyle.Bold),Location=new Point(D(2),0),AutoSize=true});
   header.Controls.Add(new Label{Text="一次选择，多项加工；不覆盖原包，不改 Simple Heels 设置",Location=new Point(D(4),D(38)),AutoSize=true});
@@ -53,16 +53,19 @@ internal sealed class Workshop : Form {
   headerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,D(185)));
   headerGrid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
   headerGrid.Controls.Add(header,0,0);
-  var topActions=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty};
+  var topActions=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=Padding.Empty};
   topActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-  topActions.RowStyles.Add(new RowStyle(SizeType.Percent,55));
-  topActions.RowStyles.Add(new RowStyle(SizeType.Percent,45));
-  Style(run);Style(admin);
+  for(int i=0;i<3;i++)topActions.RowStyles.Add(new RowStyle(SizeType.Percent,100f/3f));
+  Style(run);Style(admin);Style(setup);
+  setup.Text="配套软件设置…";
+  setup.AccessibleName="配套软件设置";
+  setup.Click+=(a,e)=>{Setup.Edit(this);RefreshBodyLabels();};
+  editable.Add(setup);
   run.Margin=new Padding(5,4,4,2);
   admin.Text=elevated?"已在管理员模式":"管理员启动…";
   admin.Margin=new Padding(5,2,4,4);
   admin.Click+=(sender,args)=>RestartAsAdministrator();
-  topActions.Controls.Add(run,0,0);topActions.Controls.Add(admin,0,1);
+  topActions.Controls.Add(run,0,0);topActions.Controls.Add(setup,0,1);topActions.Controls.Add(admin,0,2);
   headerGrid.Controls.Add(topActions,1,0);
   main.Controls.Add(headerGrid,0,0);
   main.Controls.Add(FileRow("源 MOD",src,"选择目标包…","Penumbra MOD (*.pmp)|*.pmp",sourceLabel),0,4);
@@ -102,7 +105,7 @@ internal sealed class Workshop : Form {
   detail.Dock=DockStyle.Top;detail.AutoScroll=true;
   foreach(var body in new[]{bodyA,bodyB}){
    body.DropDownStyle=ComboBoxStyle.DropDownList;
-   body.Items.AddRange(new[]{"NeoS 工程素体","Rue 工程素体（未实测）"});
+   body.Items.AddRange(new[]{"NeoS 工程素体","Rue（配鞋需手动配置）"});
    body.SelectedIndex=-1;editable.Add(body);
    body.SelectedIndexChanged+=(s,e)=>RefreshUI();
   }
@@ -122,21 +125,24 @@ internal sealed class Workshop : Form {
   fr=FileRow("旧版平足校准（可选）",flat,"选配置…","JSON 配置 (*.json)|*.json");
   foreach(var c in new[]{tr,mr,rr,fr}){c.Dock=DockStyle.Top;c.Height=D(39);detail.Controls.Add(c);}
     mid.Controls.Add(detail);main.Controls.Add(mid,0,10);
-  advanced.Text="显示高级配置（校准配置／母模）";advanced.Dock=DockStyle.Fill;
+  advanced.Text="显示高级配置（校准／手动配对）";advanced.Dock=DockStyle.Fill;
   advanced.CheckedChanged+=(s,e)=>RefreshUI();editable.Add(advanced);main.Controls.Add(advanced,0,9);
   send.Text="提交编号";Style(send);send.Click+=(s,e)=>Send();
   input.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&query){e.SuppressKeyPress=true;Send();}};
   main.Controls.Add(Row("候选编号",input,send),0,11);
   status.Dock=DockStyle.Fill;status.TextAlign=ContentAlignment.MiddleLeft;status.Text="先选一个未加工的 .pmp，再勾选操作。";
   main.Controls.Add(status,0,12);
-  var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
-  foreach(var c in new[]{open,openLog}){Style(c);c.Width=D(134);c.Height=D(36);bar.Controls.Add(c);}
+  var bar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=Padding.Empty};
+  bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+  bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,D(145)));
+  bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,D(145)));
+  bar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+  Style(openLog);Style(open);
+  bar.Controls.Add(openLog,1,0);bar.Controls.Add(open,2,0);
   run.Text="开始加工";run.BackColor=sage;run.ForeColor=Color.White;
   run.Click+=async(s,e)=>await Execute();
   open.Text="打开结果目录";open.Click+=(s,e)=>{if(output!=null&&Directory.Exists(output))Process.Start("explorer.exe",Q(output));};
   openLog.Text="查看运行日志";openLog.Click+=(s,e)=>{if(File.Exists(logfile))Process.Start("notepad.exe",Q(logfile));else MessageBox.Show(this,"没有写盘日志，可复制窗口里的内容。","运行日志");};
-    var setup=Btn("配套软件设置");setup.Width=D(136);setup.Height=D(36);
-  setup.Click+=(a,e)=>{Setup.Edit(this);RefreshBodyLabels();};editable.Add(setup);bar.Controls.Add(setup);
   main.Controls.Add(bar,0,13);
   viewport.Dock=DockStyle.Fill;viewport.AutoScroll=true;viewport.Controls.Add(main);Controls.Add(viewport);
   main.MinimumSize=new Size(D(690),0);
@@ -165,7 +171,7 @@ internal sealed class Workshop : Form {
  }
 
  void FitViewport(){
-  int fixedHeight=main.Padding.Vertical+D(132);
+  int fixedHeight=main.Padding.Vertical+D(132)+(detail.Visible?detail.Height:0);
   foreach(RowStyle row in main.RowStyles)if(row.SizeType==SizeType.Absolute)fixedHeight+=(int)row.Height;
   int height=Math.Max(viewport.ClientSize.Height,fixedHeight);
   if(main.Height!=height)main.Height=height;
@@ -208,7 +214,7 @@ internal sealed class Workshop : Form {
  }
  void RefreshUI() {
   bool heel=Checked(2);
-  var rows=new[]{fr,rr,mr,tr};var vis=new[]{advanced.Checked&&Checked(0),advanced.Checked&&heel,advanced.Checked&&Checked(3),advanced.Checked&&Checked(3)};
+  var rows=new[]{fr,rr,mr,tr};var vis=new[]{advanced.Checked&&Checked(0),advanced.Checked&&heel,Checked(3),Checked(3)};
   dr.Visible=bodies.Visible=heel;
   main.RowStyles[3].Height=heel?D(42):0;
   main.RowStyles[5].Height=heel?D(42):0;
@@ -259,6 +265,34 @@ internal sealed class Workshop : Form {
   try{
       if(!File.Exists(Path.Combine(root,"batch_engine_v3.py")))
     throw new IOException("程序组件找不到。请先把 ZIP 全部解压，不要只复制 EXE。");
+   if(Checked(3)&&(!File.Exists(mother.Text)||!File.Exists(tex.Text))){
+    status.Text="母模预览需要 .blend 母模和贴图配置 JSON。";
+    MessageBox.Show(this,status.Text,"请先选择母模和贴图配置",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    return;
+   }
+   bool autoHeel=Checked(2)&&reverse.Text.Length==0;
+   if(autoHeel&&bodyA.SelectedIndex==1){
+    status.Text="Rue 不支持自动配鞋；已有验证配置时可用高级配置中的手动配对。";
+    MessageBox.Show(this,status.Text,"Rue 配鞋需要手动配置",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    return;
+   }
+   if(!Setup.EnsureBlender(this,true)){
+    status.Text="已取消选择 Blender，没有生成结果。";
+    return;
+   }
+   if((Checked(1)||Checked(3))&&!Setup.EnsureTexTools(this)){
+    status.Text="已取消选择 TexTools，没有生成结果。";
+    return;
+   }
+   if(autoHeel&&!Setup.HasReference(false)){
+    status.Text="自动配鞋前，请点上方「选择 NeoS 工程素体」配置匹配的 .blend。";
+    MessageBox.Show(this,status.Text,"缺少 NeoS 脚型",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    return;
+   }
+   if((Checked(2)||(Checked(0)&&flat.Text.Length==0&&!Setup.HasLegacyFlatCalibration()))&&!Setup.EnsureXivpy(this)){
+    status.Text="已取消选择 XIV Instant Edit 脚本目录，没有生成结果。";
+    return;
+   }
    var settings=Setup.Resolved(Checked(1)||Checked(3)); string py=Setup.Python(settings);
    var selected=new List<string>();for(int i=0;i<4;i++)if(Checked(i))selected.Add(Ops[i]);
    string to=Target();
@@ -296,13 +330,25 @@ internal sealed class Workshop : Form {
    RefreshUI();
   }
  }
+ bool CheckLayout(bool heel) {
+  steps.SetItemChecked(2,heel);RefreshUI();PerformLayout();Application.DoEvents();
+  var top=RectangleToClient(setup.RectangleToScreen(setup.ClientRectangle));
+  var bottom=main.RectangleToClient(openLog.RectangleToScreen(openLog.ClientRectangle));
+  return setup.Visible&&setup.Enabled&&top.Width>0&&top.Height>0&&viewport.Bounds.Contains(top)
+   &&openLog.Visible&&bottom.Width>0&&bottom.Height>0&&main.ClientRectangle.Contains(bottom)
+   &&(!heel||(sourceLabel.Text.Contains("目标的高跟包")&&main.GetRow(dr)==3
+    &&tip.Text.Contains("丝袜单独做在脚槽")&&tip.Text.Contains("A、B 不改")));
+ }
  [STAThread] static int Main(string[] args) {
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-  using(var f=new Workshop()){if(args.Length==1&&args[0]=="--selfcheck"){
-    var h=f.Handle;
-    f.steps.SetItemChecked(2,true);f.RefreshUI();
-    return h!=IntPtr.Zero&&f.sourceLabel.Text.Contains("目标的高跟包")&&f.main.GetRow(f.dr)==2&&f.tip.Text.Contains("丝袜单独做在脚槽")&&f.tip.Text.Contains("A、B 不改")?0:2;
-   }Application.Run(f);}
+  if(args.Length==1&&args[0]=="--selfcheck"){
+   foreach(float scale in new[]{1f,1.5f,2f})using(var check=new Workshop(scale)){
+    check.Show();Application.DoEvents();
+    if(!check.CheckLayout(false)||!check.CheckLayout(true))return 2;
+   }
+   return 0;
+  }
+  using(var f=new Workshop())Application.Run(f);
   return 0;
  }
 }
@@ -389,17 +435,79 @@ internal static class Setup {
   var vals=SavedValues();vals[OutputKey]=path;SaveTo(FileName,vals);
  }
  internal static bool HasReference(bool rue){return File.Exists(Read(SavedValues(),Keys[rue?5:3]));}
+ internal static bool EnsureBlender(IWin32Window parent,bool requirePython){
+  var current=Values();
+  string path=Read(current,Keys[0]);
+  if(File.Exists(path)){
+   if(!requirePython)return true;
+   try{Python(current);return true;}catch(IOException){}
+  }
+  while(true){
+   using(var picker=new OpenFileDialog{
+    Title="选择 Blender 安装目录里的 blender.exe（未安装请先安装）",
+    Filter=Filters[0],FileName="blender.exe",CheckFileExists=true,CheckPathExists=true,
+    Multiselect=false,RestoreDirectory=true
+   }){
+    if(picker.ShowDialog(parent)!=DialogResult.OK)return false;
+    if(!String.Equals(Path.GetFileName(picker.FileName),"blender.exe",StringComparison.OrdinalIgnoreCase)){
+     MessageBox.Show(parent,"请选择 Blender 安装目录下的 blender.exe。","需要选择 Blender");
+     continue;
+    }
+    var saved=SavedValues();saved[Keys[0]]=picker.FileName;
+    if(requirePython){
+     try{Python(saved);}catch(IOException ex){
+      MessageBox.Show(parent,ex.Message,"需要选择 Blender");
+      continue;
+     }
+    }
+    SaveTo(FileName,saved);
+    return true;
+   }
+  }
+ }
+ internal static bool EnsureTexTools(IWin32Window parent){
+  if(File.Exists(Read(Values(),Keys[1])))return true;
+  using(var picker=new OpenFileDialog{Title="选 TexTools 中已配置游戏路径的 ConsoleTools.exe",
+   Filter=Filters[1],FileName="ConsoleTools.exe",CheckFileExists=true,CheckPathExists=true,RestoreDirectory=true}){
+   if(picker.ShowDialog(parent)!=DialogResult.OK)return false;
+   if(!String.Equals(Path.GetFileName(picker.FileName),"ConsoleTools.exe",StringComparison.OrdinalIgnoreCase))
+    throw new IOException("请选择 TexTools 文件夹中的 ConsoleTools.exe，不是主程序。");
+   var saved=SavedValues();saved[Keys[1]]=picker.FileName;SaveTo(FileName,saved);return true;
+  }
+ }
+ static string NormalizeXivpy(string path){
+  if(String.IsNullOrWhiteSpace(path)||!Directory.Exists(path))return "";
+  var d=new DirectoryInfo(path);
+  if(String.Equals(d.Name,"xivpy",StringComparison.OrdinalIgnoreCase)&&d.Parent!=null)d=d.Parent;
+  return Directory.Exists(Path.Combine(d.FullName,"xivpy","model"))?d.FullName:"";
+ }
+ internal static bool HasLegacyFlatCalibration(){
+  var p=Read(Values(),Keys[4]);
+  return Directory.Exists(p)||Directory.Exists(Path.Combine(ToolPaths.Components(),"calibration"));
+ }
+ internal static bool EnsureXivpy(IWin32Window parent){
+  if(NormalizeXivpy(Read(Values(),Keys[2])).Length>0)return true;
+  using(var picker=new FolderBrowserDialog{Description="选择 XIV Instant Edit 的脚本文件夹：可选 xivpy 本身，或直接包含它的上一层。",ShowNewFolderButton=false}){
+   while(true){
+    if(picker.ShowDialog(parent)!=DialogResult.OK)return false;
+    string root=NormalizeXivpy(picker.SelectedPath);
+    if(root.Length>0){
+     var saved=SavedValues();saved[Keys[2]]=root;SaveTo(FileName,saved);return true;
+    }
+    MessageBox.Show(parent,"该文件夹没有 xivpy/model。请选择正确的脚本目录，不是游戏目录。","缺少 XIV Instant Edit 脚本",MessageBoxButtons.OK,MessageBoxIcon.Information);
+   }
+  }
+ }
  internal static async Task<bool> PickReference(IWin32Window parent,bool isRue){
-  var vals=Values();
-  string local=Read(vals,Keys[0]);
-  if(!File.Exists(local))throw new IOException("没找到 Blender。请先在「配套软件设置」选择 blender.exe。");
+  if(!EnsureBlender(parent,true))return false;
+  string local=Read(Values(),Keys[0]);
   string blend;
   using(var src=new OpenFileDialog{Title=(isRue?"选择 Rue":"选择 NeoS")+" 工程素体",Filter="Blender 工程 (*.blend)|*.blend",CheckFileExists=true}){
    if(src.ShowDialog(parent)!=DialogResult.OK)return false;
    blend=src.FileName;
   }
   string target=await ExtractReference(local,blend,isRue);
-  vals=SavedValues();
+  var vals=SavedValues();
   vals[Keys[isRue?5:3]]=target;
   SaveTo(FileName,vals);
   return true;
@@ -409,6 +517,7 @@ internal static class Setup {
       Directory.CreateDirectory(cache);
       var target=Path.Combine(cache,(isRue?"Rue-":"NeoS-")+Guid.NewGuid().ToString("N")+".npz");
       string script=Path.Combine(ToolPaths.Components(),isRue?"extract_rue_reference.py":"extract_reference.py");
+      if(!File.Exists(script))throw new IOException("找不到素体提取组件。请完整解压 ZIP，不要只复制 EXE。");
       Func<string,string> q=x=>"\""+x+"\"";
       var psi=new ProcessStartInfo(local,"-b --factory-startup --disable-autoexec "+q(blend)+" --python-exit-code 1 --python "+q(script)+" -- "+q(target)){
        UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
@@ -428,15 +537,27 @@ internal static class Setup {
   var vals=SavedValues();
   if(!File.Exists(Read(vals,Keys[0]))){var b=ToolPaths.FindInstalled("blender.exe","Blender Foundation");if(b.Length>0)vals[Keys[0]]=b;}
   if(!File.Exists(Read(vals,Keys[1]))){var t=ToolPaths.FindInstalled("ConsoleTools.exe","TexTools");if(t.Length>0)vals[Keys[1]]=t;}
+  string xivpy=NormalizeXivpy(Read(vals,Keys[2]));if(xivpy.Length>0)vals[Keys[2]]=xivpy;
   return vals;
  }
  static string Read(Dictionary<string,string> d,string k){string p;return d.TryGetValue(k,out p)?p:"";}
  internal static string Python(Dictionary<string,string> d){
   string b=Read(d,Keys[0]);if(!File.Exists(b))throw new IOException("请先在「配套软件设置」选择 blender.exe。");
-  foreach(string p in Directory.GetDirectories(Path.GetDirectoryName(b))){
-   string py=Path.Combine(p,"python","bin","python.exe");
-   if(File.Exists(py))return py;
+  string dir=Path.GetDirectoryName(b);
+  var info=FileVersionInfo.GetVersionInfo(b);
+  if(info.FileMajorPart>0){
+   string versionDir=Path.Combine(dir,info.FileMajorPart+"."+info.FileMinorPart);
+   string bundled=Path.Combine(versionDir,"python","bin","python.exe");
+   if(File.Exists(bundled))return bundled;
+   if(Directory.Exists(versionDir))throw new IOException("该版本的 Blender 安装不完整：找不到附带的 Python。请选完整安装目录内的 blender.exe。");
   }
+  var matches=new List<string>();
+  foreach(string p in Directory.GetDirectories(dir)){
+   string py=Path.Combine(p,"python","bin","python.exe");
+   if(File.Exists(py))matches.Add(py);
+  }
+  if(matches.Count==1)return matches[0];
+  if(matches.Count>1)throw new IOException("此目录有多个 Blender Python，无法确认配套版本。请选单独安装目录里的 blender.exe。");
   throw new IOException("没找到 Blender 附带的 Python。请选 Blender 安装目录下的 blender.exe，不是快捷方式。");
  }
  internal static Dictionary<string,string> Resolved(bool requireTexTools){
@@ -451,10 +572,10 @@ internal static class Setup {
   var wa=Screen.FromPoint(Cursor.Position).WorkingArea;
   using(var f=new Form{Text="配套软件设置",StartPosition=FormStartPosition.CenterParent,AutoScaleMode=AutoScaleMode.None,Size=new Size(Math.Min(dp(790),wa.Width),Math.Min(dp(465),wa.Height)),MinimumSize=new Size(Math.Min(dp(620),wa.Width),Math.Min(dp(300),wa.Height))}){
    var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,AutoScrollMinSize=new Size(dp(570),dp(370))};
-   var t=new TableLayoutPanel{Dock=DockStyle.Top,Height=dp(370),Padding=new Padding(dp(12)),ColumnCount=3,RowCount=8};
+   var t=new TableLayoutPanel{Dock=DockStyle.Top,Height=dp(370),Padding=new Padding(dp(12)),ColumnCount=3,RowCount=7};
    t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,dp(205)));t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,dp(92)));
    for(int i=0;i<Keys.Length;i++)t.RowStyles.Add(new RowStyle(SizeType.Absolute,dp(46)));
-   t.RowStyles.Add(new RowStyle(SizeType.Absolute,dp(26)));t.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+   t.RowStyles.Add(new RowStyle(SizeType.Percent,100));
    var fields=new TextBox[Keys.Length];
    for(int i=0;i<Keys.Length;i++){
     int j=i;var box=new TextBox{Dock=DockStyle.Fill,Text=Read(d,Keys[i]),Margin=new Padding(0,5,5,4)};fields[i]=box;
@@ -473,9 +594,18 @@ internal static class Setup {
    var save=new Button{Text="保存设置",Dock=DockStyle.Fill};
    save.Click+=(s,e)=>{try{
     var vals=SavedValues();for(int i=0;i<Keys.Length;i++)vals[Keys[i]]=fields[i].Text.Trim().Trim('"');
+    string configured=Read(vals,Keys[2]);
+    if(configured.Length>0){
+     string xivpy=NormalizeXivpy(configured);
+     if(xivpy.Length==0)throw new IOException("XIV Instant Edit 路径下没找到 xivpy/model；选择 xivpy 或直接包含它的上一层。");
+     vals[Keys[2]]=xivpy;
+    }
     SaveTo(FileName,vals);f.DialogResult=DialogResult.OK;
    }catch(Exception ex){MessageBox.Show(f,ex.Message,"设置未保存");}};
-   t.Controls.Add(save,2,7);scroll.Controls.Add(t);f.Controls.Add(scroll);f.ShowDialog(parent);
+   var footer=new Panel{Dock=DockStyle.Bottom,Height=dp(48),Padding=new Padding(dp(12),dp(6),dp(12),dp(6))};
+   save.Dock=DockStyle.Right;save.Width=dp(110);footer.Controls.Add(save);
+   scroll.Controls.Add(t);f.Controls.Add(scroll);f.Controls.Add(footer);
+   f.AcceptButton=save;f.ShowDialog(parent);
   }
  }
 }
