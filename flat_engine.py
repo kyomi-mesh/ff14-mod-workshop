@@ -194,7 +194,6 @@ BLENDER = Path(os.environ.get("FF14_BLENDER", "blender.exe"))
 TEXTOOLS = Path(os.environ.get("FF14_TEXTOOLS", "ConsoleTools.exe"))
 DEVKIT = Path(os.environ.get("FF14_NEOS_REF", str(ROOT / "Feet_0.0.npz")))
 ASSET_SHA = {
-    "Feet_0.0.npz": "82e9ebf394ead54db782a6522710ae687a2cfee46a34a52671c1851050cda8fa",
     "neo_coords.npy": "f758024b473ea7e203191e9274d307365159ab91ab4994313db83eefa993495d",
     "urs_coords.npy": "6c5bfaee932ba0b34f38836d5061e55dd90407a59896262302e295b2d278224e",
     "urs_final_coords.npy": "6506916603074adfb43a30a2f64ac913cea9cf10e224bcfeffd8b7c52aa2703d",
@@ -244,8 +243,8 @@ def blender_stage(db, work):
         o = bpy.data.objects.new(name, m)
         bpy.context.scene.collection.objects.link(o)
         return o
-    with np.load(assets(DEVKIT, "Feet_0.0.npz"), allow_pickle=False) as f:
-        p, h, tri = [f[k].tolist() for k in ("flat", "heel", "triangles")]
+    from foot_reference_families import read
+    p, h, tri = [a.tolist() for a in read(DEVKIT, "NeoS")]
     make_obj("NeoS_Flat", p, tri)
     make_obj("NeoS_Heel", h, tri)
     with closing(sql_readonly(db)) as c:
@@ -453,7 +452,7 @@ def automatic_neo(z, meta, ix, source, work, scan=False):
     rows=report["candidates"]
     for family,why in report.get("unavailable",{}).items():print(f"{family}：跳过，{why}。",flush=True)
     for r in report.get("rejected",[]):
-        print("NEO 自动：跳过 "+r["label"]+" — "+r["reason"],flush=True)
+        print("自动匹配：跳过 "+r["label"]+" — "+r["reason"],flush=True)
     if scan:return report
     require(rows,"没有能安全转换的 NeoS／Rue 模型；可能缺少匹配参照，或鞋袜无法分开。未生成新包。")
     groups={r["group_index"] for r in rows}
@@ -550,6 +549,11 @@ def resolve_calibrated(z, meta, ix, profile):
 def calibrated_variants(z, meta, ix, profile, profile_dir, scratch):
     require(isinstance(profile, dict) and isinstance(profile.get("variants"), list) and profile["variants"],
             "Invalid calibration profile.")
+    if profile is YOI and not (TEXTOOLS.is_file() and DEVKIT.is_file() and
+                               all((YOI_WORK / name).is_file() for name in ASSET_SHA)):
+        # Public ZIPs omit private calibration assets. Never start a legacy
+        # conversion which cannot finish; keep the ordinary geometry guards.
+        raise UnmatchedCalibration("没有完整旧校准。")
     g, swaps = resolve_calibrated(z, meta, ix, profile)
     names = [o.get("Name") for o in g["Options"] if isinstance(o, dict)]
     payload = {}
@@ -605,7 +609,7 @@ def make(source, out, profile, profile_dir):
                     g, options, models = calibrated_variants(zin, meta, ix, profile, profile_dir, Path(work))
                 except UnmatchedCalibration:
                     if profile is not YOI: raise
-                    print("旧的精确校准未命中，改用 NeoS 自动几何匹配。",flush=True)
+                    print("正在使用 NeoS／Rue 自动几何匹配。",flush=True)
                     g, options, models = automatic_neo(zin, meta, ix, source, Path(work)/"neo-auto")
                     conversion_label = "NeoS/Rue auto geometry"
             g["Options"].extend(options)

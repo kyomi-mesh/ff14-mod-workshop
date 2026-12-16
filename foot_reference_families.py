@@ -1,10 +1,9 @@
-"""Optional Rue foot reference format and cross-family routing guards."""
+"""Validated game-coordinate foot references; do not identify a body by its filename or Numpy container."""
 import hashlib
 from pathlib import Path
 from zipfile import ZipFile
 import numpy as np
 
-NEO_FILE_SHA="82e9ebf394ead54db782a6522710ae687a2cfee46a34a52671c1851050cda8fa"
 NEO_GEOMETRY_SHA="d52c36f79afa75ca001833ff09ad656f98a5dfefd1dda5f8e24e29a87103e5e4"
 
 def need(condition,message):
@@ -33,23 +32,34 @@ def checked(flat,heel,tri):
          "未找到有效的高跟形变（或形变幅度异常）")
     return flat,heel,tri
 
-def read(path,family):
-    p=Path(path)
-    need(p.is_file(),"没有配置工程脚型参照")
-    need(p.suffix.lower()==".npz" and p.stat().st_size<32*1024*1024,"脚型参照类型或大小不支持")
+def read(path, family):
+    """UV and NPY/ZIP headers are irrelevant to deformation. Geometry is not."""
+    need(family in ("NeoS", "Rue"), "未知脚型类别，不允许混用参照")
+    p = Path(path)
+    need(p.is_file(), "没有配置工程脚型参照")
+    need(p.suffix.lower() == ".npz" and p.stat().st_size < 32*1024*1024, "脚型参照类型或大小不支持")
     with ZipFile(p) as z:
-        need(sum(e.file_size for e in z.infolist())<32*1024*1024,"脚型参照解压尺寸异常")
-    if family=="NeoS":
-        with p.open("rb") as f:need(hashlib.file_digest(f,"sha256").hexdigest()==NEO_FILE_SHA,"不是匹配的 NeoS 工程参照")
-    with np.load(p,allow_pickle=False) as f:
-        a=checked(*(f[k] for k in ("flat","heel","triangles")))
-        if family=="Rue":
-            need(str(f["family"].item())=="Rue" and int(f["schema"].item())==1,
-                 "不是由本工具生成的 Rue 工程参照")
-            sha=geom_hash(*a)
-            need(sha!=NEO_GEOMETRY_SHA and str(f["geometry_sha256"].item())==sha,
-                 "Rue 参照几何校验失败，或实际是 NeoS 脚型")
-    return a
+        names = z.namelist()
+        need(len(names) == len(set(names)) and all(x.endswith(".npy") for x in names),
+             "脚型参照含重名或不支持的条目")
+        need(sum(e.file_size for e in z.infolist()) < 32*1024*1024, "脚型参照解压尺寸异常")
+    with np.load(p, allow_pickle=False) as f:
+        need(all(k in f.files for k in ("flat", "heel", "triangles")), "参照文件缺少平足、高跟或三角面")
+        pair = checked(*(f[k] for k in ("flat", "heel", "triangles")))
+        sha = geom_hash(*pair)
+        # Older verified NeoS files have no family metadata. They still must
+        # pass the full, canonical shape + ordered-triangle fingerprint.
+        fields = {"family", "schema", "geometry_sha256"}
+        if family == "Rue" or fields.intersection(f.files):
+            need(fields.issubset(f.files) and str(f["family"].item()) == family and f["schema"].item() == 1,
+                 "脚型参照类别或版本不符：请选择对应的 " + family + " 工程素体")
+            need(str(f["geometry_sha256"].item()) == sha, "脚型参照已改变，请重新选择原始工程素体")
+        if family == "NeoS":
+            need(sha == NEO_GEOMETRY_SHA, "脚型不是已验证的 NeoS；请重新选择原版 Neolithe Blender DevKit 1.0.0")
+        else:
+            need(sha != NEO_GEOMETRY_SHA, "不能把 NeoS 脚型当作 Rue 使用")
+        return pair
+
 
 def prefer(hits):
     ranked=sorted(hits,key=lambda item:item[1][2]["skin_p90_mm"])

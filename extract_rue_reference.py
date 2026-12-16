@@ -22,6 +22,11 @@ def main():
         heel=np.array([list(o.matrix_world@v.co) for v in heels[0].data])
         o.data.calc_loop_triangles()
         tris=np.array([list(t.vertices) for t in o.data.loop_triangles],dtype=np.int64)
+        # A display transform must not let a verified NeoS mesh pass for Rue.
+        local = [np.asarray([tuple(v.co) for v in k.data], dtype="<f8")
+                 for k in (keys[0], heels[0])]
+        if geom_hash(*local, tris) == NEO_GEOMETRY_SHA:
+            continue
         try:
             pair=checked(flat,heel,tris)
             sha=geom_hash(*pair)

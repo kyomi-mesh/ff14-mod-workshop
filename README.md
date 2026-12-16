@@ -2,12 +2,7 @@
 
 ## 下载 Windows 版
 
-- **[v0.2.2 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.2/FF14-Mod-Workshop-Windows-v0.2.2.zip)**：修复 v0.2.1 在 Windows 上打开配套软件设置或选择工程素体时的异常。请下载本版，已有配置会保留。[更新说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.2)
-- [v0.2.1 旧版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.1/FF14-Mod-Workshop-Windows-v0.2.1.zip)：设置入口与首次配置修复。[更新说明](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.1)
-
-- **[v0.2.0 正式版（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.2.0/FF14-Mod-Workshop-Windows-v0.2.0.zip)**：主界面直接选 NeoS／Rue 工程素体，选一次自动记住；自动沿用上次输出目录。窗口随系统 DPI 调整，小窗口可滚动。默认普通启动，权限受限时可从界面选择「管理员启动」。[发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.2.0)
-
-**[旧版 v0.1.0（Windows ZIP）](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/download/v0.1.0/FF14-Mod-Workshop-Windows-v0.1.0.zip)** · [发布说明和校验值](https://github.com/kyomi-mesh/ff14-mod-workshop/releases/tag/v0.1.0)
+到 [Releases](https://github.com/kyomi-mesh/ff14-mod-workshop/releases) 下载 FF14-Mod-Workshop-Windows-v版本号.zip。使用原版 Neolithe Blender DevKit 1.0.0.blend 时请使用 **v0.2.3** 或更新版。旧版提示工程坐标不符的，在新版主界面点「选择 NeoS 工程素体」，重新选原始 .blend；显示「NeoS 已配置」就成功了。
 
 全部解压，保留 EXE 旁的程序组件文件夹，然后双击 `FF14二次加工台.exe`。不需要自己编译，但仍需按使用说明配置依赖。GitHub 的 **Code → Download ZIP** 和 Releases 的 **Source code** 都是源码，不含 EXE。
 

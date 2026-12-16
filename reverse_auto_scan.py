@@ -222,8 +222,8 @@ def plans(A,B):
  return out
 try:
  a,b,o=map(Path,sys.argv[sys.argv.index("--")+1:])
- need(REF.is_file() and core.digest(REF)=="82e9ebf394ead54db782a6522710ae687a2cfee46a34a52671c1851050cda8fa","缺少与已验证 NeoS 工程版本匹配的 Feet_0.0.npz；不会把其他体型当作 NeoS。")
- with np.load(REF,allow_pickle=False) as x:F,H,TR=[x[k] for k in ("flat","heel","triangles")]
+ from foot_reference_families import read
+ F,H,TR=read(REF,"NeoS")
  flat_tree=BVHTree.FromPolygons(F.tolist(),TR.tolist(),all_triangles=True)
  with zipfile.ZipFile(a) as A,zipfile.ZipFile(b) as B:
   AA=model_candidates(A,"A");BB=model_candidates(B,"B")

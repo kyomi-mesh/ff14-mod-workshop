@@ -32,11 +32,19 @@ attrs=[i for i,a in enumerate(H.attributes) if a.startswith("heels_offset=")]
 need(len(attrs)==1,"Ambiguous Simple Heels attribute on target.")
 raw_ref=Path(V["file"])
 need(hashlib.sha256(raw_ref.read_bytes()).hexdigest()==V["sha256"],"Foot pairing reference hash changed.")
+from foot_reference_families import geom_hash, NEO_GEOMETRY_SHA
 with np.load(raw_ref,allow_pickle=False) as ar:
  F,HH,TR=[ar[k] for k in ("flat","heel","triangles")]
+ declared=str(ar["family"].item()) if "family" in ar else None
 need(F.shape==HH.shape and F.ndim==2 and F.shape[1]==3 and TR.ndim==2 and TR.shape[1]==3
      and np.isfinite(F).all() and np.isfinite(HH).all() and TR.dtype.kind in "iu" and TR.size>0
      and np.min(TR)>=0 and np.max(TR)<len(F),"Invalid calibrated paired foot reference geometry.")
+# Explicit, user-calibrated profiles still pin the exact file SHA above. Reject
+# conflicting family metadata and disguised copies of a known NeoS reference.
+need(declared is None or declared == {"neo":"NeoS","rue":"Rue"}[V["body"]],
+     "手动校准与脚型参照体型不一致，禁止混用 NeoS／Rue。")
+need(V["body"] != "rue" or geom_hash(F,HH,TR) != NEO_GEOMETRY_SHA,
+     "不能把 NeoS 脚型当作 Rue 使用。")
 def raw(m,i):
  q=m.meshes[i]; s0,s1=old.read_mesh_streams(m,i)
  need(q.vertex_buffer_stride==[20,44,0] and q.vertex_count>0,"Unrecognized mesh vertex declaration.")

@@ -38,7 +38,7 @@ internal sealed class Workshop : Form {
  public Workshop():this(SystemLayoutScale()){}
  internal Workshop(float scale) {
   layoutScale=scale;
-  Text="FF14 二次加工台 · v0.2.2"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+  Text="FF14 二次加工台 · v0.2.3"; var work=Screen.FromPoint(Cursor.Position).WorkingArea;
   MinimumSize=new Size(Math.Min(D(690),work.Width),Math.Min(D(500),work.Height));
   Size=new Size(Math.Min(D(920),work.Width),Math.Min(D(805),work.Height));
   StartPosition=FormStartPosition.CenterScreen;BackColor=light;ForeColor=ink;Font=new Font("Microsoft YaHei UI",10);
@@ -209,7 +209,11 @@ internal sealed class Workshop : Form {
   configuring=true;RefreshUI();
   try {
    if(await Setup.PickReference(this,rue))status.Text=(rue?"Rue":"NeoS")+" 工程素体已保存，下次无需再选。";
-  } catch(Exception ex){MessageBox.Show(this,ex.Message,"没有保存工程素体");}
+  } catch(Exception ex){
+   status.Text="没有保存工程素体，原配置未改。";
+   Add((rue?"Rue":"NeoS")+"："+ex.Message);
+   MessageBox.Show(this,ex.Message,"没有保存工程素体");
+  }
   finally{configuring=false;RefreshBodyLabels();RefreshUI();}
  }
  void RefreshUI() {
@@ -276,6 +280,11 @@ internal sealed class Workshop : Form {
     MessageBox.Show(this,status.Text,"Rue 配鞋需要手动配置",MessageBoxButtons.OK,MessageBoxIcon.Information);
     return;
    }
+   if(Checked(0)&&flat.Text.Length==0&&!Setup.HasReference(false)&&!Setup.HasReference(true)){
+    status.Text="自动追加平足前，请在上方选择和 MOD 同体型的 NeoS 或 Rue 工程素体（.blend）。";
+    MessageBox.Show(this,status.Text,"请先选工程素体",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    return;
+   }
    if(!Setup.EnsureBlender(this,true)){
     status.Text="已取消选择 Blender，没有生成结果。";
     return;
@@ -309,7 +318,7 @@ internal sealed class Workshop : Form {
     WorkingDirectory=root,CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,
     RedirectStandardInput=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
    foreach(var value in settings)if(!String.IsNullOrEmpty(value.Value))j.EnvironmentVariables[value.Key]=value.Value;
-   j.EnvironmentVariables["PYTHONUTF8"]="1";j.EnvironmentVariables["PYTHONUNBUFFERED"]="1";j.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"]="1";
+   Setup.PythonEnvironment(j);
    busy=true;query=false;output=null;logfile=null;status.Text="开始核对素材……";RefreshUI();
    if(Checked(2)){Add("A · 袜子来源："+donor.Text);Add("B · 目标高跟："+src.Text);Add("输出是完整的 B 副本加适配后的 A 袜子。A／B 不修改。");}else Add("源："+src.Text);Add("结果目录："+to);
    using(var r=new Process{StartInfo=j}){
@@ -376,7 +385,7 @@ internal static class ToolPaths {
   string pf64=Environment.GetEnvironmentVariable("ProgramW6432");
   string temp=Path.Combine(Path.GetTempPath(),"ff14_workshop_discovery_"+Guid.NewGuid().ToString("N"));
   string folder=Path.Combine(temp,product);
-  string older=Path.Combine(folder,"Blender 4.3"), newer=Path.Combine(folder,"Blender 5.0");
+  string older=Path.Combine(folder,"Blender 4.9"), newer=Path.Combine(folder,"Blender 4.10");
   Directory.CreateDirectory(temp);
   try {
    Directory.CreateDirectory(older);Directory.CreateDirectory(newer);
@@ -393,6 +402,11 @@ internal static class ToolPaths {
    Directory.Delete(temp,true);
   }
  }
+ static Version InstalledVersion(string folder){
+  string name=Path.GetFileName(folder);
+  Version version;
+  return Version.TryParse(name.Substring(name.LastIndexOf(' ')+1),out version)?version:new Version(0,0);
+ }
  internal static string FindInstalled(string fileName,string productFolder) {
   var paths=new List<string>();
   try {
@@ -403,7 +417,10 @@ internal static class ToolPaths {
     paths.Add(Path.Combine(folder,fileName));
     if(Directory.Exists(folder)){
      var versions=Directory.GetDirectories(folder);
-     Array.Sort(versions,StringComparer.OrdinalIgnoreCase);
+     Array.Sort(versions,(a,b)=>{
+      int order=InstalledVersion(a).CompareTo(InstalledVersion(b));
+      return order!=0?order:StringComparer.OrdinalIgnoreCase.Compare(a,b);
+     });
      // Descending order without a Mono-only Array.Reverse<T> overload.
      for(int i=versions.Length-1;i>=0;i--)paths.Add(Path.Combine(versions[i],fileName));
     }
@@ -439,7 +456,7 @@ internal static class Setup {
  }
  static Dictionary<string,string> SavedValues(){
   var vals=new Dictionary<string,string>();
-  LoadFrom(vals,LegacyFile);
+  try{LoadFrom(vals,LegacyFile);}catch(IOException){}catch(UnauthorizedAccessException){}
   try{LoadFrom(vals,FileName);}catch(IOException){}catch(UnauthorizedAccessException){}
   return vals;
  }
@@ -503,34 +520,54 @@ internal static class Setup {
    var saved=SavedValues();saved[Keys[1]]=picker.FileName;SaveTo(FileName,saved);return true;
   }
  }
+ internal static void PythonEnvironment(ProcessStartInfo start){
+  // Use the interpreter's bundled modules even on PCs with Anaconda or a custom Python.
+  var vars=start.EnvironmentVariables;
+  vars.Remove("PYTHONHOME");vars.Remove("PYTHONPATH");
+  vars["PYTHONNOUSERSITE"]="1";vars["PYTHONUTF8"]="1";vars["PYTHONIOENCODING"]="utf-8";
+  vars["PYTHONUNBUFFERED"]="1";vars["PYTHONDONTWRITEBYTECODE"]="1";
+ }
  static string NormalizeXivpy(string path){
   if(String.IsNullOrWhiteSpace(path)||!Directory.Exists(path))return "";
   var d=new DirectoryInfo(path);
   if(String.Equals(d.Name,"xivpy",StringComparison.OrdinalIgnoreCase)&&d.Parent!=null)d=d.Parent;
-  return Directory.Exists(Path.Combine(d.FullName,"xivpy","model"))?d.FullName:"";
+  foreach(string root in new[]{d.FullName,Path.Combine(d.FullName,"Blender-Addon")}){
+   string model=Path.Combine(root,"xivpy","model");
+   bool ok=true;
+   foreach(string file in new[]{"__init__.py","file.py","mesh.py","bbox.py"}){
+    if(!File.Exists(Path.Combine(model,file))){ok=false;break;}
+   }
+   if(ok)return root;
+  }
+  return "";
  }
  internal static bool HasLegacyFlatCalibration(){
-  var p=Read(Values(),Keys[4]);
-  return Directory.Exists(p)||Directory.Exists(Path.Combine(ToolPaths.Components(),"calibration"));
+  var vals=Values();
+  if(!File.Exists(Read(vals,Keys[1]))||!File.Exists(Read(vals,Keys[3])))return false;
+  var p=Read(vals,Keys[4]);
+  if(String.IsNullOrEmpty(p))p=Path.Combine(ToolPaths.Components(),"calibration");
+  foreach(string file in new[]{"neo_coords.npy","urs_coords.npy","urs_final_coords.npy"})
+   if(!File.Exists(Path.Combine(p,file)))return false;
+  return true;
  }
  internal static bool EnsureXivpy(IWin32Window parent){
   if(NormalizeXivpy(Read(Values(),Keys[2])).Length>0)return true;
-  using(var picker=new FolderBrowserDialog{Description="选择 XIV Instant Edit 的脚本文件夹：可选 xivpy 本身，或直接包含它的上一层。",ShowNewFolderButton=false}){
+  using(var picker=new FolderBrowserDialog{Description="选择 XIV Instant Edit 解压目录、Blender-Addon 或其下的 xivpy 文件夹。",ShowNewFolderButton=false}){
    while(true){
     if(picker.ShowDialog(parent)!=DialogResult.OK)return false;
     string root=NormalizeXivpy(picker.SelectedPath);
     if(root.Length>0){
      var saved=SavedValues();saved[Keys[2]]=root;SaveTo(FileName,saved);return true;
     }
-    MessageBox.Show(parent,"该文件夹没有 xivpy/model。请选择正确的脚本目录，不是游戏目录。","缺少 XIV Instant Edit 脚本",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    MessageBox.Show(parent,"缺少完整的 xivpy/model 脚本。请解压 XIV Instant Edit，选择含 xivpy 的文件夹，不是游戏目录。","缺少 XIV Instant Edit 脚本",MessageBoxButtons.OK,MessageBoxIcon.Information);
    }
   }
  }
  internal static async Task<bool> PickReference(IWin32Window parent,bool isRue){
-  if(!EnsureBlender(parent,true))return false;
+  if(!EnsureBlender(parent,false))return false;
   string local=Read(Values(),Keys[0]);
   string blend;
-  using(var src=new OpenFileDialog{Title=(isRue?"选择 Rue":"选择 NeoS")+" 工程素体",Filter="Blender 工程 (*.blend)|*.blend",CheckFileExists=true}){
+  using(var src=new OpenFileDialog{Title=(isRue?"选择 Rue":"选择 NeoS")+" 工程素体",Filter="Blender 工程 (*.blend)|*.blend",CheckFileExists=true,RestoreDirectory=true}){
    if(src.ShowDialog(parent)!=DialogResult.OK)return false;
    blend=src.FileName;
   }
@@ -550,12 +587,15 @@ internal static class Setup {
       var psi=new ProcessStartInfo(local,"-b --factory-startup --disable-autoexec "+q(blend)+" --python-exit-code 1 --python "+q(script)+" -- "+q(target)){
        UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
        StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+      PythonEnvironment(psi);
       using(var job=Process.Start(psi)){
        var so=job.StandardOutput.ReadToEndAsync();var se=job.StandardError.ReadToEndAsync();
        await Task.Run(new Action(job.WaitForExit));await Task.WhenAll(so,se);
        if(job.ExitCode!=0||!File.Exists(target)){
         string why=se.Result;int i=why.LastIndexOf("REF_ERROR: ",StringComparison.Ordinal);
-        if(i>=0)why=why.Substring(i+11).Trim();else if(why.Length>900)why=why.Substring(why.Length-900);
+        if(i<0){i=so.Result.LastIndexOf("REF_ERROR: ",StringComparison.Ordinal);if(i>=0)why=so.Result;}
+        if(i>=0)why=why.Substring(i+11).Trim().Split('\r','\n')[0];
+        else{if(String.IsNullOrWhiteSpace(why))why=so.Result.Trim();if(why.Length>900)why=why.Substring(why.Length-900);}
         throw new IOException(why.Length>0?why:"参照没有生成，请确认 Blender 和所选体型的工程文件。");
        }
       }
@@ -625,7 +665,7 @@ internal static class Setup {
     string configured=Read(vals,Keys[2]);
     if(configured.Length>0){
      string xivpy=NormalizeXivpy(configured);
-     if(xivpy.Length==0)throw new IOException("XIV Instant Edit 路径下没找到 xivpy/model；选择 xivpy 或直接包含它的上一层。");
+     if(xivpy.Length==0)throw new IOException("未找到完整的 xivpy/model 脚本。请选择 XIV Instant Edit 解压目录、Blender-Addon 或其下的 xivpy。");
      vals[Keys[2]]=xivpy;
     }
     SaveTo(FileName,vals);f.DialogResult=DialogResult.OK;

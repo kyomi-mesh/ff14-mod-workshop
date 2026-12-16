@@ -1,34 +1,63 @@
-"""Derive the validated reference from a locally supplied NeoS engineering .blend."""
-import bpy,hashlib,os,sys,tempfile
-import numpy as np
+"""Extract a verified game-coordinate reference from a local Neolithe DevKit."""
+import os, sys, tempfile
 from pathlib import Path
-EXPECTED="82e9ebf394ead54db782a6522710ae687a2cfee46a34a52671c1851050cda8fa"
+
+import bpy
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from foot_reference_families import NEO_GEOMETRY_SHA, checked, geom_hash, need, read
+
+
+def verified_pair(obj):
+    need(obj and obj.type == "MESH" and obj.data.shape_keys,
+         "未找到带形态键的 Feet 0.0。请选择原版 Neolithe Blender DevKit 1.0.0.blend，不是游戏 MOD 或丝袜母模。")
+    keys = obj.data.shape_keys.key_blocks
+    heels = [k for k in keys[1:] if "heels" in k.name.casefold()]
+    need(len(heels) == 1 and heels[0].relative_key == keys[0],
+         "Feet 0.0 缺少唯一、相对 Basis 的 Heels 形态。请改选未修改的 Neolithe Blender DevKit 1.0.0。")
+    need(300 <= len(keys[0].data) == len(heels[0].data) <= 80000,
+         "脚型顶点数不匹配。请使用未修改的 Neolithe Blender DevKit 1.0.0。")
+    obj.data.calc_loop_triangles()
+    tri = np.asarray([tuple(t.vertices) for t in obj.data.loop_triangles], dtype="<i8")
+    # The stock DevKit stores game coordinates in the keys. matrix_world also
+    # rotates the mesh for Blender display; it is not the in-game transform.
+    # Keep the old world-space route only if it matches the very same digest.
+    for space in ("local", "world"):
+        def coords(key):
+            return np.asarray([tuple(v.co if space == "local" else obj.matrix_world @ v.co)
+                               for v in key.data], dtype="<f8")
+        pair = (coords(keys[0]), coords(heels[0]), tri)
+        if geom_hash(*pair) == NEO_GEOMETRY_SHA:
+            return checked(*pair)
+    raise ValueError("平足、高跟或三角面与已验证的 NeoS 几何不一致。请选择未修改的 Neolithe Blender DevKit 1.0.0.blend。"
+                     f"（顶点 {len(keys[0].data)}，三角面 {len(tri)}，Blender {bpy.app.version_string}）")
+
+
 def main():
- if "--" not in sys.argv or len(sys.argv[sys.argv.index("--")+1:])!=1:
-  raise ValueError("请选择一个新的 Feet_0.0.npz 保存位置。")
- dst=Path(sys.argv[-1]).resolve()
- if dst.suffix.lower()!=".npz" or dst.exists():
-  raise ValueError("要选择一个尚不存在的 .npz 文件，不覆盖旧文件。")
- o=bpy.data.objects.get("Feet 0.0")
- if not o or o.type!="MESH" or not o.data.shape_keys:
-  raise ValueError("工程文件里没有 Feet 0.0 或没有形态键；不是已支持的 NeoS 工程。")
- keys=o.data.shape_keys.key_blocks
- found=[k for k in keys if "Heels" in k.name]
- if len(found)!=1 or not o.data.uv_layers.active:
-  raise ValueError("找不到唯一 Heels 形态或 UV，停止。")
- flat=np.array([list(o.matrix_world@v.co) for v in keys[0].data])
- heel=np.array([list(o.matrix_world@v.co) for v in found[0].data])
- o.data.calc_loop_triangles()
- tris=np.array([list(t.vertices) for t in o.data.loop_triangles])
- uv=np.array([list(o.data.uv_layers.active.data[l].uv) for t in o.data.loop_triangles for l in t.loops])
- with tempfile.TemporaryDirectory(prefix=".ff14_ref_",dir=dst.parent) as name:
-  p=Path(name)/"Feet_0.0.npz"
-  np.savez(p,flat=flat,heel=heel,triangles=tris,uv=uv)
-  with p.open("rb") as f: got=hashlib.file_digest(f,"sha256").hexdigest()
-  if got!=EXPECTED:
-   raise ValueError("工程版本或坐标与已验证的 NeoS 参照不一致，未生成文件；不能用其他体型替代。")
-  os.rename(p,dst)
- print("REF_OK",flush=True)
-try:main()
-except (ValueError,OSError,KeyError) as e:
- print("REF_ERROR: "+str(e),file=sys.stderr,flush=True);sys.exit(1)
+    args = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
+    need(len(args) == 1, "请选择一个新的 NeoS .npz 保存位置。")
+    dst = Path(args[0]).resolve()
+    need(dst.suffix.lower() == ".npz" and dst.parent.is_dir() and not dst.exists(),
+         "请使用尚不存在的 .npz 保存路径，不覆盖已有文件。")
+    flat, heel, tri = verified_pair(bpy.data.objects.get("Feet 0.0"))
+    with tempfile.TemporaryDirectory(prefix=".ff14_ref_", dir=dst.parent) as folder:
+        tmp = Path(folder)/"Feet_0.0.npz"
+        np.savez(tmp, flat=flat, heel=heel, triangles=tri, family="NeoS", schema=1,
+                 geometry_sha256=NEO_GEOMETRY_SHA)
+        # Validate with the same loader used by both conversion directions.
+        read(tmp, "NeoS")
+        if os.name == "nt":
+            os.rename(tmp, dst)
+        else:
+            os.link(tmp, dst)
+            tmp.unlink()
+    print("REF_OK", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, RuntimeError) as exc:
+        print("REF_ERROR: "+str(exc), file=sys.stderr, flush=True)
+        sys.exit(1)

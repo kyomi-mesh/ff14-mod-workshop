@@ -17,7 +17,6 @@ SKIN="/mt_c0201b0001_bibo.mtrl"
 NEO_Y_END=.151066
 TAPER_WIDTH=.016066
 EPS=1e-10
-REF_SHA="82e9ebf394ead54db782a6522710ae687a2cfee46a34a52671c1851050cda8fa"
 
 def req(b,s):
     if not b: raise ValueError(s)
@@ -62,7 +61,7 @@ def fit(p,F,H,tri):
     fine=min((evaluate(float(k)) for k in np.linspace(max(.08,coarse[1]-.045),min(1.,coarse[1]+.045),19)),key=lambda r:r[0])
     score,k,t,med,p90=fine
     req(med<=.0014 and p90<=.00325 and p90<qdist(flat_d,.9)*.36 and qdist(flat_d,.5)>.0035,
-        f"不像已支持的 NeoS 高跟脚（拟合中位 {med*1000:.2f} mm，双侧 P90 {p90*1000:.2f} mm），未猜测")
+        f"与该参照的高跟脚不符（拟合中位 {med*1000:.2f} mm，双侧 P90 {p90*1000:.2f} mm），未猜测")
     return t,F+k*d,dict(heel_amount=round(k,5),skin_median_mm=round(med*1000,3),skin_p90_mm=round(p90*1000,3))
 
 def empty_placeholder(m,i):
