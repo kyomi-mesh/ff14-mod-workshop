@@ -1,5 +1,7 @@
 # FF14 二次加工台
 
+本地兼容测试版 v0.2.5-test.1：允许空附加层与可无损保留的非变形区域形态，真实非空多层和受影响形态不强转。若失败请只反馈日志中的 `MDL_JSON=` 段，勿发送私人路径、付费素材或原包。详见更新记录。
+
 ## 下载 Windows 版
 
 到 [Releases](https://github.com/kyomi-mesh/ff14-mod-workshop/releases) 下载 FF14-Mod-Workshop-Windows-v版本号.zip。使用原版 Neolithe Blender DevKit 1.0.0.blend 时请使用 **v0.2.4** 或更新版。旧版提示工程坐标不符的，在新版主界面点「选择 NeoS 工程素体」，重新选原始 .blend；显示「NeoS 已配置」就成功了。

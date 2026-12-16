@@ -10,6 +10,7 @@ from mathutils.geometry import barycentric_transform
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import flat_engine as pack
+import mdl_layout as layout
 import foot_reference_families as families
 from neo_flat_mdl import XIVModel, assemble_mdl, read_mesh_streams, read_submesh_indices
 
@@ -72,13 +73,7 @@ def empty_placeholder(m,i):
     return True
 
 def classify(m,style,F,H,tri):
-    req(m.header.lod_count==1 and not any(len(getattr(m,k)) for k in
-        ("shapes","shape_meshes","element_ids","terrain_shadow_meshes","terrain_shadow_submeshes","neck_morphs","face_data")),
-        "只支持单 LOD、无形态或特殊几何的鞋槽模型")
-    lod=m.lods[0]
-    req(lod.mesh_idx==0 and lod.mesh_count==len(m.meshes) and not any(getattr(lod,k) for k in
-        ("water_mesh_count","shadow_mesh_count","terrain_shadow_mesh_count","vertical_fog_mesh_count","edge_geometry_size")),
-        "含额外 LOD 或渲染网格，未自动重组")
+    layout.inspect(m)
     req(0<len(m.attributes)<=32 and len(set(m.attributes))==len(m.attributes),"模型部件属性不明确")
     heels=[i for i,n in enumerate(m.attributes) if re.fullmatch(r"heels_offset=-?\d+(\.\d+)?",n)]
     req(len(heels)==1 and abs(float(m.attributes[heels[0]].split("=")[1]))>1e-6,
@@ -188,12 +183,14 @@ def rebuild(m,result,F,tri):
     t,S,stat,socks,shoes,heelbit=result
     end=NEO_Y_END if stat.get("family","NeoS")=="NeoS" else float(F[:,1].max())+.000002
     specs=[]
+    records=layout.inspect(m)
     attr=[("heels_offset=0.0000" if (1<<i)==heelbit else a) for i,a in enumerate(m.attributes)]
     for i,md in enumerate(m.meshes):
         if empty_placeholder(m,i):continue
         a,b,p,parts=streams(m,i)
         keep=[(j,f,mask&~heelbit) for j,(mask,f) in enumerate(parts) if (i,j) not in shoes]
         if not keep:continue
+        layout.check_parts(m,records,i,[j for j,_,_ in keep])
         change=[f for j,f,_ in keep if i==stat["skin"] or (i,j) in socks]
         if change:
             initial=p.copy()
@@ -201,13 +198,17 @@ def rebuild(m,result,F,tri):
             affected=np.unique(np.concatenate([f for j,f,_ in keep if i!=stat["skin"] and (i,j) not in socks])) \
                 if any(i!=stat["skin"] and (i,j) not in socks for j,_,_ in keep) else np.array([],dtype=int)
             req(not np.intersect1d(affected,ids[p[ids,1]<end]).size,"袜体与非袜部件共用足区顶点")
+            layout.check_deformation(m,records,i,ids[initial[ids,1]<end],initial,end)
             final,changes,rot=move(initial,ids,F,S,tri,t,end)
             req(len(changes)>0 or not len(ids[initial[ids,1]<end]),"没有可变形的足区顶点")
             for _,f,_ in keep:check_faces(initial,final,f)
             req(np.array_equal(initial[initial[:,1]>=end],final[initial[:,1]>=end]),"变形越过脚踝边界")
             p[:]=final
             if changes:apply_normals(a,b,changes,rot,m.vertex_declarations[i])
-        used,remap=np.unique(np.concatenate([f for _,f,_ in keep]),return_inverse=True)
+        indices=np.concatenate([f for _,f,_ in keep])
+        extra=layout.shape_vertices(m,records,i)
+        used=np.unique(np.concatenate((indices,extra)))
+        remap=np.searchsorted(used,indices)
         cursor=0;parts_new=[]
         for _,f,bit in keep:
             parts_new.append(dict(idx=remap[cursor:cursor+len(f)].astype(np.uint16),attr_mask=bit))
@@ -216,7 +217,8 @@ def rebuild(m,result,F,tri):
         # Assembler carries the same bone table and raw weights, preserving local palette indices.
         bt=list(used_table.bone_idx)[:used_table.bone_count]
         req(len(bt)>0 and all(0<=int(k)<len(m.bones) for k in bt),"骨索引表无效")
-        specs.append(dict(vdecl=m.vertex_declarations[i],base_mesh=md,vertex_count=len(used),
+        specs.append(dict(model_origin=m,mesh_origin=i,parts_origin=[j for j,_,_ in keep],vertex_origin=used,
+                          vdecl=m.vertex_declarations[i],base_mesh=md,vertex_count=len(used),
                           s0=a[used].tobytes(),s1=b[used].tobytes(),stride0=a.shape[1],stride1=b.shape[1],
                           pos=p[used],bone_table=bt,material_idx=md.material_idx,submeshes=parts_new))
     req(specs and len(shoes)>0,"无有效平足输出")

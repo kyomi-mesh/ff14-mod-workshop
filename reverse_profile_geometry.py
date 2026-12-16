@@ -13,6 +13,7 @@ W = Path(sys.argv[-1]).resolve(strict=True)
 R = Path(__file__).resolve().parent
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import foot_convert
+import mdl_layout as layout
 p=importlib.util.spec_from_file_location("existing_mdl",R/"mdl_helpers.py")
 old=importlib.util.module_from_spec(p); p.loader.exec_module(old)
 
@@ -25,7 +26,7 @@ def source(p,expected):
 C=json.loads((W/"route.json").read_text(encoding="utf-8"))
 D,T,V=C["donor"],C["target"],C["reference"]
 S=source(W/"donor.mdl",D["sha256"]); H=source(W/"target.mdl",T["sha256"])
-need(not S.shapes and not H.shapes,"This explicit profile requires shape-free source MDLs.")
+S_records=layout.inspect(S); H_records=layout.inspect(H)
 need(re.fullmatch(r"heels_offset=-?\d+(?:\.\d+)?",T["heels_attr"]) and T["heels_attr"] in H.attributes,
      "Expected Simple Heels attribute absent from selected target MDL.")
 attrs=[i for i,a in enumerate(H.attributes) if a.startswith("heels_offset=")]
@@ -88,10 +89,14 @@ for row in rows:
  need(not set(row["foot_parts"]) & set(hide),"Foot and hide parts must be distinct.")
  keep=set(row["parts"])-set(hide)
  need(keep,"Each selected hosiery mesh must retain at least one visible part.")
+ layout.check_parts(S,S_records,i,list(keep))
+ layout.check_deformation(S,S_records,i,(),pos,V["foot_y_max"])
  off=len(coords); offsets[i]=off
  coords.extend(pos); faces.extend(np.concatenate([parts[j] for j in row["parts"]]).reshape(-1,3)+off)
  for j in row["foot_parts"]:
-  changed.extend([off+int(k) for k in np.unique(parts[j]) if pos[k,1]<=V["foot_y_max"]])
+  moving=[int(k) for k in np.unique(parts[j]) if pos[k,1]<=V["foot_y_max"]]
+  layout.check_deformation(S,S_records,i,moving,pos,V["foot_y_max"])
+  changed.extend(off+k for k in moving)
 need(changed,"No foot vertices found in the declared parts and cutoff.")
 o=obj("Profile hosiery",coords,faces)
 mask=o.vertex_groups.new(name="Foot only");mask.add(sorted(set(changed)),1,"REPLACE")
@@ -119,9 +124,11 @@ def spec(m,i,mat,parts=None,p=None,heel_attr=False):
  s0,s1,pos,allparts=raw(m,i)
  if p is not None:pos[:]=p
  attrs=[]
- for j in (range(len(allparts)) if parts is None else parts):
+ kept=list(range(len(allparts)) if parts is None else parts)
+ for j in kept:
   attrs.append({"idx":allparts[j],"attr_mask":int(heel_attr and bool(H.submeshes[m.meshes[i].submesh_index+j].attribute_idx_mask & bit))})
- return dict(vdecl=m.vertex_declarations[i],base_mesh=m.meshes[i],vertex_count=len(pos),
+ return dict(model_origin=m,mesh_origin=i,parts_origin=kept,
+             vdecl=m.vertex_declarations[i],base_mesh=m.meshes[i],vertex_count=len(pos),
              s0=s0.tobytes(),s1=s1,stride0=m.meshes[i].vertex_buffer_stride[0],stride1=m.meshes[i].vertex_buffer_stride[1],pos=pos,
              bone_table=[bmap[m.bones[j]] for j in m.bone_tables[m.meshes[i].bone_table_idx].bone_idx],
              material_idx=mat,submeshes=attrs)
@@ -148,7 +155,7 @@ for high in (False,True):
   out=old.assemble_mdl(template=S,attributes=attr,materials=mats,bones=bones if high else S.bones,
                        bone_bboxes=boxes if high else S.bone_bounding_boxes,mesh_specs=specs)
   verify=old.XIVModel.from_bytes(out)
-  need(verify.attributes==attr and verify.materials==mats and verify.bones==(bones if high else S.bones) and not verify.shapes,
+  need(verify.attributes==attr and verify.materials==mats and verify.bones==(bones if high else S.bones) and verify.header.lod_count==verify.mesh_header.lod_count==1,
        "MDL material/shape/heel metadata readback changed.")
   for i,rec in enumerate(specs):
    a,b,v,idx=raw(verify,i)

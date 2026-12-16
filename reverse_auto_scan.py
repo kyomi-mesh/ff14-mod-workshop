@@ -9,6 +9,7 @@ sys.path.insert(0,str(HERE))
 import reverse_engine as core
 import flat_engine as pack
 import foot_reference_families as families
+import mdl_layout as layout
 M=core.load_lib()
 core.m=M
 try:
@@ -78,13 +79,7 @@ def routes(meta,side):
    yield game,None,None,None,None,None,None,str(e)
 
 def identify(model,side):
- need(model.header.lod_count==1 and not any(len(getattr(model,k)) for k in
-      ("shapes","shape_meshes","element_ids","terrain_shadow_meshes","terrain_shadow_submeshes","neck_morphs","face_data")),
-      "脚槽含多个 LOD、形态键或特殊部件，不能直接拼接")
- lod=model.lods[0]
- need(lod.mesh_idx==0 and lod.mesh_count==len(model.meshes) and not any(getattr(lod,k) for k in
-      ("water_mesh_count","shadow_mesh_count","terrain_shadow_mesh_count","vertical_fog_mesh_count","edge_geometry_size")),
-      "额外渲染网格不支持自动合并")
+ layout.validate_layout(model)
  need(len(model.attributes)<=32 and len(set(model.attributes))==len(model.attributes),"脚槽属性重复或超限")
  skins=[i for i,m in enumerate(model.meshes) if not geo.empty_placeholder(model,i) and model.materials[m.material_idx]==geo.SKIN]
  need(len(skins)==1,"未找到唯一的独立 Bibo 脚皮，不能核对工程脚型。请确认不是腿槽、合并网格或缺少脚皮。")
@@ -238,6 +233,7 @@ def model_candidates(z,side):
     model=geo.XIVModel.from_bytes(contents)
     idx,tree,info=identify(model,side)
     chosen=classify(model,side,idx,tree,meta,game)
+    layout.preflight(model,side,chosen,geo.streams,.151066)
     for r in chosen:
      del r["lo"]
     cache[key]=(hashlib.sha256(contents).hexdigest(),info,chosen)
@@ -268,6 +264,13 @@ def model_candidates(z,side):
   except (ValueError,KeyError,IndexError,TypeError) as e:
    failures.append(f"{label} / {Path(game).name}：{e}")
  need(found,side+" 没有可确认的候选："+ "；".join(failures[:5]))
+ if failures:
+  notices=[]
+  for item in failures:
+   if "MDL_JSON=" in item:
+    notices.append(item)
+  if notices:
+   print("FF14_AUTO_NOTICE: "+side+" 部分候选未通过模型检查，已跳过："+"；".join(notices[:3]),flush=True)
  need(len(found)<=64,side+" 有超过 64 个有效选项，请先缩小输入范围")
  return found
 

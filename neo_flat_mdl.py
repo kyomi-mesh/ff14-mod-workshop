@@ -76,20 +76,13 @@ def assemble_mdl(
     mesh_specs: list[dict],
 ) -> bytes:
     """Assemble a clean Dawntrail MDL from exact stream/index specs and return serialized bytes."""
+    import mdl_layout as layout
     m = copy.deepcopy(template)
     m.attributes = list(attributes)
     m.materials = list(materials)
     m.bones = list(bones)
     m.bone_bounding_boxes = copy.deepcopy(bone_bboxes)
-    m.shapes = []
-    m.shape_meshes = []
-    m.shape_values = np.array([], dtype=np.uint8)
-    m.element_ids = []
-    m.terrain_shadow_meshes = []
-    m.terrain_shadow_submeshes = []
-    m.neck_morphs = []
-    m.face_data = np.array([], dtype=np.uint8)
-
+    # Reject unsupported data instead of clearing arbitrary source tables.
     vdecls = []
     meshes = []
     submeshes = []
@@ -209,6 +202,7 @@ def assemble_mdl(
     lod0.idx_data_offset = len(vbuf)
     m.lods[0] = lod0
 
+    all_active_pos.extend(layout.prepare_output(m,mesh_specs,template))
     pts = np.vstack(all_active_pos)
     bmin = [float(x) for x in pts.min(axis=0)] + [1.0]
     bmax = [float(x) for x in pts.max(axis=0)] + [1.0]
@@ -217,4 +211,4 @@ def assemble_mdl(
     m.mesh_header.radius = float(np.linalg.norm(pts, axis=1).max())
 
     # Guard against double to_bytes() mutation by serializing once and returning bytes
-    return m.to_bytes()
+    return layout.checked_serialize(m)

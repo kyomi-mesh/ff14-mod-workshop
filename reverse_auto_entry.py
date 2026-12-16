@@ -25,6 +25,8 @@ def main():
   logs=(chk.stdout+chk.stderr).decode("utf-8",errors="replace")
   reason=[l.split("FF14_AUTO_STOP: ",1)[1] for l in logs.splitlines() if "FF14_AUTO_STOP: " in l]
   core.check(chk.returncode==0 and path.is_file(),reason[-1] if reason else "识别未完成："+logs[-1800:])
+  for line in logs.splitlines():
+   if line.startswith("FF14_AUTO_NOTICE: "):print(line.split(": ",1)[1],flush=True)
   choices=json.loads(path.read_text(encoding="utf-8"))["choices"]
   if a.recognize_only:
    for opt in choices:print(opt["description"])

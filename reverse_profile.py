@@ -215,6 +215,10 @@ def addon(bz,sz,work,C,core):
  z=subprocess.run(args,cwd=core.BLENDER.parent,capture_output=True,timeout=180,
                   creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
  logs=(z.stdout+z.stderr).decode("utf-8",errors="replace")
- need(z.returncode==0,"Explicit profile geometry stopped:\n"+logs[-3200:]); print(logs,flush=True)
+ if z.returncode:
+  reasons=[line.split("ValueError: ",1)[1] for line in logs.splitlines()
+           if "ValueError: " in line and "MDL_JSON=" in line]
+  raise ValueError(reasons[-1] if reasons else "几何处理未完成：\\n"+logs[-3200:])
+ print(logs,flush=True)
  need(all(p.is_file() and p.stat().st_size>10000 for p in models.values()),"Profile geometry output missing.")
  return meta,models,mat
